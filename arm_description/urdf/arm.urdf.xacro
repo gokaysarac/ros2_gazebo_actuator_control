@@ -10,8 +10,15 @@
 -->
 <robot name="humanoid_arm" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
+  <!-- Launch-time arguments -->
+  <xacro:arg name="sim_gazebo" default="false"/>       <!-- add ros2_control + Gazebo plugin -->
+  <xacro:arg name="controllers_file" default=""/>      <!-- controller_manager YAML (sim only) -->
+  <xacro:arg name="initial_shoulder" default="0.0"/>   <!-- rad, initial joint position (sim only) -->
+  <xacro:arg name="initial_elbow" default="0.0"/>      <!-- rad, initial joint position (sim only) -->
+
   <xacro:include filename="$(find arm_description)/urdf/inertia_macros.xacro"/>
   <xacro:include filename="$(find arm_description)/urdf/arm_properties.xacro"/>
+  <xacro:include filename="$(find arm_description)/urdf/arm.ros2_control.xacro"/>
 
   <!-- Height of the shoulder axis above the ground [m] -->
   <xacro:property name="torso_center_z" value="${pedestal_height + torso_z/2.0}"/>
@@ -151,5 +158,12 @@
   </joint>
 
   <link name="end_effector"/>
+
+  <!-- ===================== ros2_control (simulation) ===================== -->
+  <xacro:if value="$(arg sim_gazebo)">
+    <xacro:arm_ros2_control_gazebo controllers_file="$(arg controllers_file)"
+                                   initial_shoulder="$(arg initial_shoulder)"
+                                   initial_elbow="$(arg initial_elbow)"/>
+  </xacro:if>
 
 </robot>

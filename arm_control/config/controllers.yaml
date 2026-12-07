@@ -1,0 +1,20 @@
+# controller_manager configuration for the simulated arm.
+# Loaded by the gz_ros2_control plugin inside Gazebo.
+controller_manager:
+  ros__parameters:
+    update_rate: 1000  # Hz, control loop rate (matches the 1 ms physics step)
+    use_sim_time: true
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    # Sanity-check controller: forwards /effort_controller/commands
+    # (std_msgs/Float64MultiArray, [shoulder, elbow] in N*m) straight to the joints.
+    effort_controller:
+      type: effort_controllers/JointGroupEffortController
+
+effort_controller:
+  ros__parameters:
+    joints:
+      - shoulder_pitch_joint
+      - elbow_joint

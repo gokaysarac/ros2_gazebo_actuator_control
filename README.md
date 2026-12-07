@@ -39,7 +39,24 @@ source install/setup.bash
 ```
 
 ## Usage
-<!-- TODO -->
+
+View the model in RViz with joint sliders (no physics):
+```bash
+ros2 launch arm_description display.launch.py
+```
+
+Run the Gazebo simulation with ros2_control (joint_state_broadcaster + forward effort controller):
+```bash
+ros2 launch arm_gazebo sim.launch.py initial_shoulder:=1.0 initial_elbow:=0.5
+```
+Options: `headless:=true` (no Gazebo GUI), `rviz:=true`.
+
+Command joint torques directly ([shoulder, elbow] in N·m):
+```bash
+ros2 topic pub -r 10 /effort_controller/commands std_msgs/msg/Float64MultiArray "{data: [5.0, 0.0]}"
+```
+With 5 N·m on the shoulder the arm settles near 0.51 rad, where gravity torque balances
+the command (10.3 N·m · sin q = 5 N·m).
 
 ## Results
 <!-- TODO: metrics table and plots per actuator model -->

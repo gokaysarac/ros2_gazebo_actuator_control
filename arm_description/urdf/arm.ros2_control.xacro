@@ -1,0 +1,51 @@
+<?xml version="1.0"?>
+<!--
+  ros2_control interface description of the arm.
+
+  - Hardware: gz_ros2_control/GazeboSimSystem. It runs inside Gazebo and maps
+    ros2_control command/state interfaces onto the simulated joints.
+  - Command interface: effort [N*m] (our controller computes joint torque).
+  - State interfaces: position [rad], velocity [rad/s].
+  - The gz_ros2_control system plugin starts a controller_manager inside the
+    Gazebo process and loads the controllers from `controllers_file`.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="arm_joint_interface" params="name effort_limit initial_position">
+    <joint name="${name}">
+      <command_interface name="effort">
+        <param name="min">${-effort_limit}</param>
+        <param name="max">${effort_limit}</param>
+      </command_interface>
+      <state_interface name="position">
+        <param name="initial_value">${initial_position}</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="arm_ros2_control_gazebo"
+               params="controllers_file initial_shoulder initial_elbow">
+
+    <ros2_control name="ArmGazeboSystem" type="system">
+      <hardware>
+        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      </hardware>
+      <xacro:arm_joint_interface name="shoulder_pitch_joint"
+                                 effort_limit="${shoulder_effort}"
+                                 initial_position="${initial_shoulder}"/>
+      <xacro:arm_joint_interface name="elbow_joint"
+                                 effort_limit="${elbow_effort}"
+                                 initial_position="${initial_elbow}"/>
+    </ros2_control>
+
+    <gazebo>
+      <plugin filename="gz_ros2_control-system"
+              name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+        <parameters>${controllers_file}</parameters>
+      </plugin>
+    </gazebo>
+
+  </xacro:macro>
+
+</robot>
