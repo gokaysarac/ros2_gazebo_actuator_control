@@ -1,0 +1,63 @@
+<?xml version="1.0"?>
+<!--
+  Geometry, mass and joint parameters of the 2-DOF arm.
+  Segment lengths and masses are roughly those of an adult human arm
+  (upper arm ~0.30 m / ~2 kg, forearm ~0.25 m / ~1.2 kg, hand ~0.4 kg).
+  Link masses include the (not separately modelled) joint actuators.
+
+  Joint convention: q = 0 means the arm hangs straight down.
+  Both joints rotate about -y, so positive angles lift the arm forward (+x).
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- Pedestal + torso (fixed to the world) -->
+  <xacro:property name="pedestal_radius" value="0.06"/>   <!-- m -->
+  <xacro:property name="pedestal_height" value="0.90"/>   <!-- m -->
+  <xacro:property name="torso_x" value="0.20"/>           <!-- m, depth -->
+  <xacro:property name="torso_y" value="0.30"/>           <!-- m, width -->
+  <xacro:property name="torso_z" value="0.50"/>           <!-- m, height -->
+  <xacro:property name="torso_mass" value="15.0"/>        <!-- kg -->
+
+  <!-- Shoulder joint location relative to the top-centre of the torso -->
+  <xacro:property name="shoulder_offset_y" value="${-(torso_y/2.0 + 0.05)}"/>  <!-- m, right side + 5 cm gap -->
+  <xacro:property name="shoulder_offset_z" value="-0.05"/>                     <!-- m, below torso top -->
+
+  <!-- Upper arm (cylinder hanging along -z from the shoulder) -->
+  <xacro:property name="upper_arm_length" value="0.30"/>  <!-- m -->
+  <xacro:property name="upper_arm_radius" value="0.04"/>  <!-- m -->
+  <xacro:property name="upper_arm_mass" value="2.0"/>     <!-- kg -->
+
+  <!-- Forearm (cylinder hanging along -z from the elbow) -->
+  <xacro:property name="forearm_length" value="0.25"/>    <!-- m -->
+  <xacro:property name="forearm_radius" value="0.035"/>   <!-- m -->
+  <xacro:property name="forearm_mass" value="1.2"/>       <!-- kg -->
+
+  <!-- Hand (sphere at the end of the forearm) -->
+  <xacro:property name="hand_radius" value="0.045"/>      <!-- m -->
+  <xacro:property name="hand_mass" value="0.4"/>          <!-- kg -->
+
+  <!--
+    Joint limits.
+    Static gravity torque with the arm horizontal:
+      shoulder ~ 9.81*(2.0*0.15 + 1.2*0.425 + 0.4*0.595) ~ 10.3 N*m
+      elbow    ~ 9.81*(1.2*0.125 + 0.4*0.295)            ~  2.6 N*m
+    Effort limits leave margin for acceleration and a payload at the hand.
+  -->
+  <xacro:property name="shoulder_lower" value="${-pi/3.0}"/>      <!-- rad, -60 deg (extension) -->
+  <xacro:property name="shoulder_upper" value="${pi}"/>           <!-- rad, 180 deg (flexion overhead) -->
+  <xacro:property name="shoulder_effort" value="40.0"/>           <!-- N*m -->
+  <xacro:property name="shoulder_velocity" value="4.0"/>          <!-- rad/s -->
+
+  <xacro:property name="elbow_lower" value="0.0"/>                <!-- rad, fully extended -->
+  <xacro:property name="elbow_upper" value="${150.0*pi/180.0}"/>  <!-- rad, 150 deg flexion -->
+  <xacro:property name="elbow_effort" value="20.0"/>              <!-- N*m -->
+  <xacro:property name="elbow_velocity" value="5.0"/>             <!-- rad/s -->
+
+  <!--
+    Small viscous damping / Coulomb friction for numerical stability only.
+    Realistic actuator friction is modelled in actuator_models, not here.
+  -->
+  <xacro:property name="joint_damping" value="0.05"/>     <!-- N*m*s/rad -->
+  <xacro:property name="joint_friction" value="0.0"/>     <!-- N*m -->
+
+</robot>

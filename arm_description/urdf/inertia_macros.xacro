@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<!--
+  Inertial macros for solid bodies of uniform density.
+  All tensors are about the body's centre of mass, in the frame given by `origin`.
+  Formulas: solid cuboid, solid cylinder (axis along local z), solid sphere.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- Solid cuboid with edge lengths x, y, z [m] and mass m [kg]. -->
+  <xacro:macro name="box_inertial" params="m x y z *origin">
+    <inertial>
+      <xacro:insert_block name="origin"/>
+      <mass value="${m}"/>
+      <inertia ixx="${m * (y*y + z*z) / 12.0}" ixy="0.0" ixz="0.0"
+               iyy="${m * (x*x + z*z) / 12.0}" iyz="0.0"
+               izz="${m * (x*x + y*y) / 12.0}"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- Solid cylinder with radius r [m], length l [m] along local z, mass m [kg]. -->
+  <xacro:macro name="cylinder_inertial" params="m r l *origin">
+    <inertial>
+      <xacro:insert_block name="origin"/>
+      <mass value="${m}"/>
+      <inertia ixx="${m * (3.0*r*r + l*l) / 12.0}" ixy="0.0" ixz="0.0"
+               iyy="${m * (3.0*r*r + l*l) / 12.0}" iyz="0.0"
+               izz="${m * r*r / 2.0}"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- Solid sphere with radius r [m] and mass m [kg]. -->
+  <xacro:macro name="sphere_inertial" params="m r *origin">
+    <inertial>
+      <xacro:insert_block name="origin"/>
+      <mass value="${m}"/>
+      <inertia ixx="${2.0 * m * r*r / 5.0}" ixy="0.0" ixz="0.0"
+               iyy="${2.0 * m * r*r / 5.0}" iyz="0.0"
+               izz="${2.0 * m * r*r / 5.0}"/>
+    </inertial>
+  </xacro:macro>
+
+</robot>

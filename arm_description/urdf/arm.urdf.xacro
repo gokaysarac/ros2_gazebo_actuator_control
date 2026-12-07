@@ -1,0 +1,155 @@
+<?xml version="1.0"?>
+<!--
+  2-DOF humanoid arm: torso on a pedestal, shoulder pitch and elbow joints.
+
+  Kinematic tree:
+    world -(fixed)-> base_link -(shoulder_pitch_joint)-> upper_arm_link
+          -(elbow_joint)-> forearm_link -(fixed)-> hand_link -(fixed)-> end_effector
+
+  All parameters live in arm_properties.xacro.
+-->
+<robot name="humanoid_arm" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:include filename="$(find arm_description)/urdf/inertia_macros.xacro"/>
+  <xacro:include filename="$(find arm_description)/urdf/arm_properties.xacro"/>
+
+  <!-- Height of the shoulder axis above the ground [m] -->
+  <xacro:property name="torso_center_z" value="${pedestal_height + torso_z/2.0}"/>
+  <xacro:property name="shoulder_z" value="${pedestal_height + torso_z + shoulder_offset_z}"/>
+
+  <!-- Joint housings: visual-only cylinders along y that show the rotation axis -->
+  <xacro:property name="housing_length" value="0.08"/>  <!-- m -->
+
+  <material name="grey"><color rgba="0.5 0.5 0.5 1.0"/></material>
+  <material name="dark"><color rgba="0.2 0.2 0.2 1.0"/></material>
+  <material name="blue"><color rgba="0.15 0.35 0.7 1.0"/></material>
+  <material name="orange"><color rgba="0.9 0.5 0.1 1.0"/></material>
+
+  <xacro:macro name="joint_housing" params="radius">
+    <visual>
+      <origin xyz="0 0 0" rpy="${pi/2.0} 0 0"/>
+      <geometry><cylinder radius="${radius}" length="${housing_length}"/></geometry>
+      <material name="dark"/>
+    </visual>
+  </xacro:macro>
+
+  <!-- ===================== Base (fixed to the world) ===================== -->
+  <link name="world"/>
+
+  <joint name="world_to_base" type="fixed">
+    <parent link="world"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <link name="base_link">
+    <!-- Pedestal -->
+    <visual>
+      <origin xyz="0 0 ${pedestal_height/2.0}" rpy="0 0 0"/>
+      <geometry><cylinder radius="${pedestal_radius}" length="${pedestal_height}"/></geometry>
+      <material name="grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${pedestal_height/2.0}" rpy="0 0 0"/>
+      <geometry><cylinder radius="${pedestal_radius}" length="${pedestal_height}"/></geometry>
+    </collision>
+    <!-- Torso -->
+    <visual>
+      <origin xyz="0 0 ${torso_center_z}" rpy="0 0 0"/>
+      <geometry><box size="${torso_x} ${torso_y} ${torso_z}"/></geometry>
+      <material name="grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${torso_center_z}" rpy="0 0 0"/>
+      <geometry><box size="${torso_x} ${torso_y} ${torso_z}"/></geometry>
+    </collision>
+    <!-- Base is welded to the world, so only the torso mass is modelled -->
+    <xacro:box_inertial m="${torso_mass}" x="${torso_x}" y="${torso_y}" z="${torso_z}">
+      <origin xyz="0 0 ${torso_center_z}" rpy="0 0 0"/>
+    </xacro:box_inertial>
+  </link>
+
+  <!-- ===================== Shoulder pitch ===================== -->
+  <joint name="shoulder_pitch_joint" type="revolute">
+    <parent link="base_link"/>
+    <child link="upper_arm_link"/>
+    <origin xyz="0 ${shoulder_offset_y} ${shoulder_z}" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="${shoulder_lower}" upper="${shoulder_upper}"
+           effort="${shoulder_effort}" velocity="${shoulder_velocity}"/>
+    <dynamics damping="${joint_damping}" friction="${joint_friction}"/>
+  </joint>
+
+  <link name="upper_arm_link">
+    <xacro:joint_housing radius="${upper_arm_radius + 0.01}"/>
+    <visual>
+      <origin xyz="0 0 ${-upper_arm_length/2.0}" rpy="0 0 0"/>
+      <geometry><cylinder radius="${upper_arm_radius}" length="${upper_arm_length}"/></geometry>
+      <material name="blue"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${-upper_arm_length/2.0}" rpy="0 0 0"/>
+      <geometry><cylinder radius="${upper_arm_radius}" length="${upper_arm_length}"/></geometry>
+    </collision>
+    <xacro:cylinder_inertial m="${upper_arm_mass}" r="${upper_arm_radius}" l="${upper_arm_length}">
+      <origin xyz="0 0 ${-upper_arm_length/2.0}" rpy="0 0 0"/>
+    </xacro:cylinder_inertial>
+  </link>
+
+  <!-- ===================== Elbow ===================== -->
+  <joint name="elbow_joint" type="revolute">
+    <parent link="upper_arm_link"/>
+    <child link="forearm_link"/>
+    <origin xyz="0 0 ${-upper_arm_length}" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="${elbow_lower}" upper="${elbow_upper}"
+           effort="${elbow_effort}" velocity="${elbow_velocity}"/>
+    <dynamics damping="${joint_damping}" friction="${joint_friction}"/>
+  </joint>
+
+  <link name="forearm_link">
+    <xacro:joint_housing radius="${forearm_radius + 0.01}"/>
+    <visual>
+      <origin xyz="0 0 ${-forearm_length/2.0}" rpy="0 0 0"/>
+      <geometry><cylinder radius="${forearm_radius}" length="${forearm_length}"/></geometry>
+      <material name="blue"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${-forearm_length/2.0}" rpy="0 0 0"/>
+      <geometry><cylinder radius="${forearm_radius}" length="${forearm_length}"/></geometry>
+    </collision>
+    <xacro:cylinder_inertial m="${forearm_mass}" r="${forearm_radius}" l="${forearm_length}">
+      <origin xyz="0 0 ${-forearm_length/2.0}" rpy="0 0 0"/>
+    </xacro:cylinder_inertial>
+  </link>
+
+  <!-- ===================== Hand + end-effector frame ===================== -->
+  <joint name="wrist_fixed_joint" type="fixed">
+    <parent link="forearm_link"/>
+    <child link="hand_link"/>
+    <origin xyz="0 0 ${-(forearm_length + hand_radius)}" rpy="0 0 0"/>
+  </joint>
+
+  <link name="hand_link">
+    <visual>
+      <geometry><sphere radius="${hand_radius}"/></geometry>
+      <material name="orange"/>
+    </visual>
+    <collision>
+      <geometry><sphere radius="${hand_radius}"/></geometry>
+    </collision>
+    <xacro:sphere_inertial m="${hand_mass}" r="${hand_radius}">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </xacro:sphere_inertial>
+  </link>
+
+  <!-- Tip of the hand; used for end-effector tracking in the analysis -->
+  <joint name="end_effector_joint" type="fixed">
+    <parent link="hand_link"/>
+    <child link="end_effector"/>
+    <origin xyz="0 0 ${-hand_radius}" rpy="0 0 0"/>
+  </joint>
+
+  <link name="end_effector"/>
+
+</robot>
