@@ -98,7 +98,7 @@ def generate_launch_description():
         DeclareLaunchArgument('headless', default_value='false',
                               description='Run Gazebo server only, without GUI'),
         DeclareLaunchArgument('rviz', default_value='false', description='Start RViz'),
-        DeclareLaunchArgument('controller', default_value='effort_controller',
+        DeclareLaunchArgument('controller', default_value='arm_pid_controller',
                               description='Controller to activate besides the broadcaster'),
         DeclareLaunchArgument('initial_shoulder', default_value='0.0',
                               description='Initial shoulder angle [rad]'),

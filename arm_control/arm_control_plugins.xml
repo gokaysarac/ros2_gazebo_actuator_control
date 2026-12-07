@@ -1,0 +1,10 @@
+<library path="arm_control">
+  <class name="arm_control/ArmPidController"
+         type="arm_control::ArmPidController"
+         base_class_type="controller_interface::ControllerInterface">
+    <description>
+      Joint-space PID position controller with anti-windup and gravity feedforward,
+      writing joint effort.
+    </description>
+  </class>
+</library>

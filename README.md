@@ -45,18 +45,33 @@ View the model in RViz with joint sliders (no physics):
 ros2 launch arm_description display.launch.py
 ```
 
-Run the Gazebo simulation with ros2_control (joint_state_broadcaster + forward effort controller):
+Run the Gazebo simulation with the PID position controller (`arm_control/ArmPidController`):
 ```bash
-ros2 launch arm_gazebo sim.launch.py initial_shoulder:=1.0 initial_elbow:=0.5
+ros2 launch arm_gazebo sim.launch.py
 ```
-Options: `headless:=true` (no Gazebo GUI), `rviz:=true`.
+Options: `headless:=true` (no Gazebo GUI), `rviz:=true`,
+`controller:=effort_controller` (raw torque commands instead of the PID),
+`initial_shoulder:=<rad>`, `initial_elbow:=<rad>`.
 
-Command joint torques directly ([shoulder, elbow] in N·m):
+Send a joint position reference ([shoulder, elbow] in rad):
+```bash
+ros2 topic pub --once /arm_pid_controller/reference std_msgs/msg/Float64MultiArray "{data: [1.0, 0.8]}"
+```
+Reference, measurement, error and torque of each joint are published on
+`/arm_pid_controller/controller_state` (`control_msgs/MultiDOFStateStamped`).
+
+With `controller:=effort_controller`, command joint torques directly ([shoulder, elbow] in N·m):
 ```bash
 ros2 topic pub -r 10 /effort_controller/commands std_msgs/msg/Float64MultiArray "{data: [5.0, 0.0]}"
 ```
 With 5 N·m on the shoulder the arm settles near 0.51 rad, where gravity torque balances
 the command (10.3 N·m · sin q = 5 N·m).
+
+## Controller
+Per joint: `τ = sat(kp·e + I + kd·ė + τ_gravity)` with anti-windup (conditional integration),
+derivative on the measured velocity, and model-based gravity feedforward. The PID core is plain
+C++ without ROS so it can also run on a microcontroller. Details and step-response results:
+[docs/notes/phase3_pid_controller.md](docs/notes/phase3_pid_controller.md).
 
 ## Results
 <!-- TODO: metrics table and plots per actuator model -->

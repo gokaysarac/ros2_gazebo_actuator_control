@@ -13,8 +13,55 @@ controller_manager:
     effort_controller:
       type: effort_controllers/JointGroupEffortController
 
+    # Main controller: PID position control + gravity feedforward, writes effort.
+    arm_pid_controller:
+      type: arm_control/ArmPidController
+
 effort_controller:
   ros__parameters:
     joints:
       - shoulder_pitch_joint
       - elbow_joint
+
+arm_pid_controller:
+  ros__parameters:
+    # Order matters for gravity compensation: [shoulder, elbow]
+    joints:
+      - shoulder_pitch_joint
+      - elbow_joint
+
+    # Tuning: with gravity compensated, each joint is roughly I*q_ddot = tau.
+    # Pole placement for a 2nd-order loop: kp = I*wn^2, kd = 2*zeta*wn*I,
+    # with wn = 12 rad/s, zeta = 0.9, and the joint inertia with the arm extended:
+    #   I_shoulder ~ 0.426 kg*m^2, I_elbow ~ 0.061 kg*m^2.
+    # ki removes the remaining error from model mismatch / payloads. It is kept low
+    # because gravity is already compensated: step tests (docs/notes/phase3_pid_controller.md)
+    # gave 13-15 % / 22-28 % overshoot (shoulder / elbow) with ki = 60 / 8, and
+    # 4-5 % / 10-16 % with ki = 15 / 2, at the cost of a slower final ~0.01 rad.
+    # u_max = joint effort limits from arm_properties.xacro.
+    gains:
+      shoulder_pitch_joint:
+        kp: 61.0     # N*m/rad
+        ki: 15.0     # N*m/(rad*s)
+        kd: 9.2      # N*m*s/rad
+        i_max: 15.0  # N*m
+        u_max: 40.0  # N*m
+      elbow_joint:
+        kp: 8.7      # N*m/rad
+        ki: 2.0      # N*m/(rad*s)
+        kd: 1.3      # N*m*s/rad
+        i_max: 5.0   # N*m
+        u_max: 20.0  # N*m
+
+    # Must match arm_description/urdf/arm_properties.xacro.
+    gravity_compensation:
+      enabled: true
+      scale: 1.0              # 0 = off, 1 = full model torque
+      gravity: 9.81           # m/s^2
+      upper_arm_mass: 2.0     # kg
+      upper_arm_com: 0.15     # m, shoulder -> upper arm CoM
+      upper_arm_length: 0.30  # m, shoulder -> elbow
+      forearm_mass: 1.2       # kg
+      forearm_com: 0.125      # m, elbow -> forearm CoM
+      hand_mass: 0.4          # kg
+      hand_com: 0.295         # m, elbow -> hand CoM (forearm length + hand radius)
