@@ -19,6 +19,7 @@ def generate_launch_description():
     headless = LaunchConfiguration('headless')
     use_rviz = LaunchConfiguration('rviz')
     controller = LaunchConfiguration('controller')
+    actuator_model = LaunchConfiguration('actuator_model')
     initial_shoulder = LaunchConfiguration('initial_shoulder')
     initial_elbow = LaunchConfiguration('initial_elbow')
 
@@ -79,10 +80,13 @@ def generate_launch_description():
         arguments=['joint_state_broadcaster'],
         output='screen',
     )
+    # actuator_model is passed as a parameter override to the controller node
+    # (ignored by controllers that do not use it).
     controller_spawner = Node(
         package='controller_manager',
         executable='spawner',
-        arguments=[controller],
+        # '=' form, because a value starting with '-' would be parsed as a new option.
+        arguments=[controller, ['--controller-ros-args=-p actuator_model:=', actuator_model]],
         output='screen',
     )
 
@@ -100,6 +104,9 @@ def generate_launch_description():
         DeclareLaunchArgument('rviz', default_value='false', description='Start RViz'),
         DeclareLaunchArgument('controller', default_value='arm_pid_controller',
                               description='Controller to activate besides the broadcaster'),
+        DeclareLaunchArgument('actuator_model', default_value='ideal',
+                              description='ideal | dc_gearmotor | series_elastic | '
+                                          'pneumatic_muscle'),
         DeclareLaunchArgument('initial_shoulder', default_value='0.0',
                               description='Initial shoulder angle [rad]'),
         DeclareLaunchArgument('initial_elbow', default_value='0.0',

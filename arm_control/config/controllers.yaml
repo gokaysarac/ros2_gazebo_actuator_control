@@ -65,3 +65,92 @@ arm_pid_controller:
       forearm_com: 0.125      # m, elbow -> forearm CoM
       hand_mass: 0.4          # kg
       hand_com: 0.295         # m, elbow -> hand CoM (forearm length + hand radius)
+
+    # ---------------------------------------------------------------------------------
+    # Actuator between controller and joint: ideal | dc_gearmotor | series_elastic |
+    # pneumatic_muscle (override at launch: actuator_model:=<type>).
+    # Parameters per type and joint: actuators.<type>.<joint>.<name>
+    # Values are plausible for a human-scale arm, not taken from one specific product.
+    # ---------------------------------------------------------------------------------
+    actuator_model: ideal
+
+    actuators:
+      dc_gearmotor:
+        shoulder_pitch_joint:
+          torque_constant: 0.05         # N*m/A (= V*s/rad back-EMF constant)
+          gear_ratio: 100.0             # - (e.g. strain-wave gear)
+          gear_efficiency: 0.8          # -
+          winding_resistance: 0.5       # Ohm
+          supply_voltage: 24.0          # V
+          current_limit: 10.0           # A  -> peak 10*0.05*100*0.8 = 40 N*m at the joint
+          current_time_constant: 0.002  # s, closed current loop
+          coulomb_friction: 0.5         # N*m at the joint
+          viscous_friction: 0.2         # N*m*s/rad at the joint
+          friction_velocity_eps: 0.01   # rad/s, tanh smoothing of Coulomb friction
+        elbow_joint:
+          torque_constant: 0.03         # N*m/A
+          gear_ratio: 100.0             # -
+          gear_efficiency: 0.8          # -
+          winding_resistance: 0.8       # Ohm
+          supply_voltage: 24.0          # V
+          current_limit: 8.33           # A  -> peak 20 N*m
+          current_time_constant: 0.002  # s
+          coulomb_friction: 0.3         # N*m
+          viscous_friction: 0.1         # N*m*s/rad
+          friction_velocity_eps: 0.01   # rad/s
+
+      series_elastic:
+        shoulder_pitch_joint:
+          torque_constant: 0.05         # N*m/A
+          gear_ratio: 100.0             # -
+          gear_efficiency: 0.8          # -
+          winding_resistance: 0.5       # Ohm
+          supply_voltage: 24.0          # V
+          current_limit: 10.0           # A
+          spring_stiffness: 300.0       # N*m/rad
+          spring_damping: 1.0           # N*m*s/rad
+          motor_inertia: 0.05           # kg*m^2, N^2 * J_rotor = 100^2 * 5e-6
+          motor_damping: 0.5            # N*m*s/rad
+          torque_kp: 2.0                # -
+          torque_ki: 60.0               # 1/s
+          active_damping: 8.0           # N*m*s/rad
+          substeps: 10.0                # - (0.1 ms internal step)
+        elbow_joint:
+          torque_constant: 0.03         # N*m/A
+          gear_ratio: 100.0             # -
+          gear_efficiency: 0.8          # -
+          winding_resistance: 0.8       # Ohm
+          supply_voltage: 24.0          # V
+          current_limit: 8.33           # A
+          spring_stiffness: 100.0       # N*m/rad
+          spring_damping: 0.3           # N*m*s/rad
+          motor_inertia: 0.01           # kg*m^2, 100^2 * 1e-6
+          motor_damping: 0.2            # N*m*s/rad
+          torque_kp: 2.0                # -
+          torque_ki: 60.0               # 1/s
+          active_damping: 2.0           # N*m*s/rad
+          substeps: 10.0                # -
+
+      pneumatic_muscle:
+        shoulder_pitch_joint:
+          muscle_radius: 0.01           # m (20 mm inner diameter class)
+          braid_angle: 0.349            # rad (20 deg)
+          contraction_factor: 1.25      # - (Tondu), max contraction ~31 %
+          rest_length: 0.45             # m
+          initial_contraction: 0.12     # - at q = 0
+          pulley_radius: 0.025          # m
+          max_pressure: 600000.0        # Pa (6 bar gauge)
+          cocontraction_pressure: 150000.0  # Pa, sets joint stiffness
+          pressure_time_constant: 0.04  # s, valve + muscle volume
+          joint_damping: 0.3            # N*m*s/rad
+        elbow_joint:
+          muscle_radius: 0.006          # m (12 mm inner diameter class)
+          braid_angle: 0.349            # rad
+          contraction_factor: 1.25      # -
+          rest_length: 0.30             # m
+          initial_contraction: 0.08     # -
+          pulley_radius: 0.02           # m
+          max_pressure: 600000.0        # Pa
+          cocontraction_pressure: 150000.0  # Pa
+          pressure_time_constant: 0.04  # s
+          joint_damping: 0.1            # N*m*s/rad

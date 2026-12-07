@@ -50,8 +50,14 @@ Run the Gazebo simulation with the PID position controller (`arm_control/ArmPidC
 ros2 launch arm_gazebo sim.launch.py
 ```
 Options: `headless:=true` (no Gazebo GUI), `rviz:=true`,
+`actuator_model:=ideal|dc_gearmotor|series_elastic|pneumatic_muscle`,
 `controller:=effort_controller` (raw torque commands instead of the PID),
 `initial_shoulder:=<rad>`, `initial_elbow:=<rad>`.
+
+Example, the arm driven by antagonistic pneumatic muscles:
+```bash
+ros2 launch arm_gazebo sim.launch.py actuator_model:=pneumatic_muscle
+```
 
 Send a joint position reference ([shoulder, elbow] in rad):
 ```bash
@@ -72,6 +78,21 @@ Per joint: `τ = sat(kp·e + I + kd·ė + τ_gravity)` with anti-windup (conditi
 derivative on the measured velocity, and model-based gravity feedforward. The PID core is plain
 C++ without ROS so it can also run on a microcontroller. Details and step-response results:
 [docs/notes/phase3_pid_controller.md](docs/notes/phase3_pid_controller.md).
+
+## Actuator models
+The controller's torque request passes through a model of the physical actuator before it
+reaches the joint (`actuator_models`, plain C++):
+
+| Model | Physics | Inner loop |
+|---|---|---|
+| `ideal` | perfect torque source (baseline) | – |
+| `dc_gearmotor` | current & voltage limits (torque–speed curve), gearbox, Coulomb + viscous friction | current loop (1st-order lag) |
+| `series_elastic` | motor + gearbox + torsional spring, motor-side dynamics | PI spring-torque control + active damping |
+| `pneumatic_muscle` | antagonistic McKibben muscles (Chou–Hannaford force model), pulley geometry | inverse static model, co-contraction (stiffness), valve lag |
+
+Per-joint actuator signals (current, spring deflection, muscle pressures) are published on
+`/arm_pid_controller/actuator_state`. Equations, tuning and results:
+[docs/notes/phase4_actuator_models.md](docs/notes/phase4_actuator_models.md).
 
 ## Results
 <!-- TODO: metrics table and plots per actuator model -->

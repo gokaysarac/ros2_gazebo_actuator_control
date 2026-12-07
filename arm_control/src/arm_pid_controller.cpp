@@ -14,11 +14,15 @@
 
 #include "arm_control/arm_pid_controller.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "actuator_models/factory.hpp"
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
 
 namespace arm_control
@@ -39,6 +43,7 @@ CallbackReturn ArmPidController::on_init()
 {
   try {
     auto_declare<std::vector<std::string>>("joints", std::vector<std::string>{});
+    auto_declare<std::string>("actuator_model", "ideal");
 
     auto_declare<bool>("gravity_compensation.enabled", true);
     auto_declare<double>("gravity_compensation.scale", 1.0);
@@ -115,6 +120,10 @@ CallbackReturn ArmPidController::on_configure(const rclcpp_lifecycle::State &)
       gravity_model_.a1(), gravity_model_.a2(), gravity_ff_scale_);
   }
 
+  if (!configure_actuators()) {
+    return CallbackReturn::ERROR;
+  }
+
   // Allocate everything update() needs, here and not in the realtime loop.
   reference_.assign(n, 0.0);
   positions_.assign(n, 0.0);
@@ -132,7 +141,66 @@ CallbackReturn ArmPidController::on_configure(const rclcpp_lifecycle::State &)
     state_msg_.dof_states[i].name = joint_names_[i];
   }
 
+  // Actuator state: one row per joint [tau_cmd, tau_joint, aux0, aux1].
+  actuator_pub_ = node->create_publisher<ActuatorStateMsg>(
+    "~/actuator_state", rclcpp::SystemDefaultsQoS());
+  rt_actuator_pub_ =
+    std::make_unique<realtime_tools::RealtimePublisher<ActuatorStateMsg>>(actuator_pub_);
+  actuator_msg_.data.assign(n * kActuatorFields, 0.0);
+  actuator_msg_.layout.dim.resize(2);
+  actuator_msg_.layout.dim[0].label = "joints";
+  actuator_msg_.layout.dim[0].size = static_cast<uint32_t>(n);
+  actuator_msg_.layout.dim[0].stride = static_cast<uint32_t>(n * kActuatorFields);
+  actuator_msg_.layout.dim[1].label = std::string("tau_cmd_Nm,tau_joint_Nm,") +
+    actuators_[0]->aux_name(0) + "," + actuators_[0]->aux_name(1);
+  actuator_msg_.layout.dim[1].size = static_cast<uint32_t>(kActuatorFields);
+  actuator_msg_.layout.dim[1].stride = static_cast<uint32_t>(kActuatorFields);
+
   return CallbackReturn::SUCCESS;
+}
+
+// Parameters: actuator_model: <type>, and per joint actuators.<type>.<joint>.<name>.
+// All joints use the same model type, each with its own parameters.
+bool ArmPidController::configure_actuators()
+{
+  auto node = get_node();
+  const auto logger = node->get_logger();
+  actuator_type_ = node->get_parameter("actuator_model").as_string();
+
+  std::vector<std::string> names;
+  if (!actuator_models::parameter_names(actuator_type_, names)) {
+    RCLCPP_ERROR(logger, "Unknown actuator_model '%s'.", actuator_type_.c_str());
+    return false;
+  }
+
+  actuators_.clear();
+  for (const auto & joint : joint_names_) {
+    const std::string prefix = "actuators." + actuator_type_ + "." + joint + ".";
+    actuator_models::ParameterMap params;
+    for (const auto & name : names) {
+      // NaN default marks a parameter that is missing from the YAML.
+      const double value = auto_declare<double>(prefix + name,
+          std::numeric_limits<double>::quiet_NaN());
+      if (!std::isnan(value)) {
+        params[name] = value;
+      }
+    }
+    std::string error;
+    std::unique_ptr<actuator_models::ActuatorModel> model;
+    try {
+      model = actuator_models::create(actuator_type_, params, error);
+    } catch (const std::exception & e) {
+      error = e.what();
+    }
+    if (!model) {
+      RCLCPP_ERROR(logger, "Actuator for '%s': %s (prefix %s)", joint.c_str(), error.c_str(),
+        prefix.c_str());
+      return false;
+    }
+    actuators_.push_back(std::move(model));
+  }
+  RCLCPP_INFO(logger, "Actuator model: %s", actuator_type_.c_str());
+  return true;
 }
 
 // Tell the controller_manager which interfaces we claim. Claiming is exclusive for
@@ -168,6 +236,18 @@ CallbackReturn ArmPidController::on_activate(const rclcpp_lifecycle::State &)
   reference_buffer_.writeFromNonRT(std::shared_ptr<ReferenceMsg>());  // drop stale messages
   for (auto & pid : pids_) {
     pid.reset();
+  }
+
+  // Start the actuators already holding the arm against gravity (pre-loaded spring,
+  // pressurised muscles, motor current), so activation does not drop the arm.
+  std::fill(gravity_torques_.begin(), gravity_torques_.end(), 0.0);
+  if (gravity_ff_enabled_) {
+    gravity_model_.torques(positions_[0], positions_[1], gravity_torques_[0], gravity_torques_[1]);
+    gravity_torques_[0] *= gravity_ff_scale_;
+    gravity_torques_[1] *= gravity_ff_scale_;
+  }
+  for (std::size_t i = 0; i < actuators_.size(); ++i) {
+    actuators_[i]->reset(positions_[i], velocities_[i], gravity_torques_[i]);
   }
   return CallbackReturn::SUCCESS;
 }
@@ -220,7 +300,7 @@ return_type ArmPidController::update(const rclcpp::Time & time, const rclcpp::Du
     gravity_torques_[1] *= gravity_ff_scale_;
   }
 
-  // 4. PID per joint and write the torque command.
+  // 4. PID per joint -> actuator model -> joint torque command.
   const double dt = period.seconds();
   for (std::size_t i = 0; i < n; ++i) {
     const double error = reference_[i] - positions_[i];
@@ -228,7 +308,10 @@ return_type ArmPidController::update(const rclcpp::Time & time, const rclcpp::Du
     // velocity avoids differentiating the position and avoids a derivative kick on steps.
     const double error_dot = -velocities_[i];
     const double tau = pids_[i].update(error, error_dot, dt, gravity_torques_[i]);
-    if (!command_interfaces_[i].set_value(tau)) {
+
+    // The physical actuator decides what torque actually reaches the joint.
+    const double tau_joint = actuators_[i]->update(tau, positions_[i], velocities_[i], dt);
+    if (!command_interfaces_[i].set_value(tau_joint)) {
       RCLCPP_WARN_THROTTLE(
         get_node()->get_logger(), *get_node()->get_clock(), 2000,
         "Could not set effort command for %s.", joint_names_[i].c_str());
@@ -242,11 +325,18 @@ return_type ArmPidController::update(const rclcpp::Time & time, const rclcpp::Du
     s.error_dot = error_dot;
     s.time_step = dt;
     s.output = tau;
+
+    double * row = &actuator_msg_.data[i * kActuatorFields];
+    row[0] = tau;
+    row[1] = tau_joint;
+    row[2] = actuators_[i]->aux(0);
+    row[3] = actuators_[i]->aux(1);
   }
 
-  // 5. Publish the controller state for logging (skipped if the publisher is busy).
+  // 5. Publish controller and actuator state for logging (skipped if a publisher is busy).
   state_msg_.header.stamp = time;
   rt_state_pub_->try_publish(state_msg_);
+  rt_actuator_pub_->try_publish(actuator_msg_);
 
   return return_type::OK;
 }

@@ -6,6 +6,7 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 set(THIS_PACKAGE_INCLUDE_DEPENDS
+  actuator_models
   control_msgs
   controller_interface
   hardware_interface
@@ -40,6 +41,7 @@ add_library(arm_control SHARED
 target_compile_features(arm_control PUBLIC cxx_std_17)
 target_link_libraries(arm_control PUBLIC
   arm_control_core
+  actuator_models::actuator_models
   ${control_msgs_TARGETS}
   ${std_msgs_TARGETS}
   controller_interface::controller_interface

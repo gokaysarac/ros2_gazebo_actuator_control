@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "actuator_models/actuator_model.hpp"
 #include "arm_control/arm_gravity_model.hpp"
 #include "arm_control/pid.hpp"
 #include "control_msgs/msg/multi_dof_state_stamped.hpp"
@@ -35,14 +36,21 @@ namespace arm_control
 /**
  * Joint-space PID position controller writing joint torque (effort interface).
  *
- * Per joint i:  tau_i = sat( PID(q_ref_i - q_i, -q_dot_i) + tau_gravity_i )
+ * Per joint i:  tau_cmd_i   = sat( PID(q_ref_i - q_i, -q_dot_i) + tau_gravity_i )
+ *               tau_joint_i = ActuatorModel_i(tau_cmd_i, q_i, q_dot_i)   -> effort interface
+ *
+ * The actuator model (parameter `actuator_model`: ideal, dc_gearmotor, series_elastic,
+ * pneumatic_muscle) represents the physical actuator between the controller and the joint.
  *
  * Interfaces
  *   command: <joint>/effort
  *   state:   <joint>/position, <joint>/velocity
  * Topics
  *   ~/reference       (std_msgs/Float64MultiArray)  joint position references [rad], in `joints` order
- *   ~/controller_state (control_msgs/MultiDOFStateStamped)  reference, feedback, error, output
+ *   ~/controller_state (control_msgs/MultiDOFStateStamped)  reference, feedback, error,
+ *                      output (= tau_cmd, the controller's torque request)
+ *   ~/actuator_state  (std_msgs/Float64MultiArray)  per joint [tau_cmd, tau_joint, aux0, aux1];
+ *                      aux names are in layout.dim[1].label
  *
  * Gravity feedforward uses ArmGravityModel and therefore requires exactly two joints in
  * the order [shoulder, elbow].
@@ -68,11 +76,18 @@ private:
   using ReferenceMsg = std_msgs::msg::Float64MultiArray;
   using StateMsg = control_msgs::msg::MultiDOFStateStamped;
 
+  using ActuatorStateMsg = std_msgs::msg::Float64MultiArray;
+  static constexpr std::size_t kActuatorFields = 2 + actuator_models::ActuatorModel::kNumAux;
+
   bool read_joint_states(std::vector<double> & positions, std::vector<double> & velocities);
   bool zero_commands();
+  bool configure_actuators();
 
   std::vector<std::string> joint_names_;
   std::vector<Pid> pids_;
+
+  std::string actuator_type_;
+  std::vector<std::unique_ptr<actuator_models::ActuatorModel>> actuators_;
 
   bool gravity_ff_enabled_{false};
   double gravity_ff_scale_{1.0};  // 0..1, lets experiments compare with/without compensation
@@ -92,6 +107,10 @@ private:
   rclcpp::Publisher<StateMsg>::SharedPtr state_pub_;
   std::unique_ptr<realtime_tools::RealtimePublisher<StateMsg>> rt_state_pub_;
   StateMsg state_msg_;
+
+  rclcpp::Publisher<ActuatorStateMsg>::SharedPtr actuator_pub_;
+  std::unique_ptr<realtime_tools::RealtimePublisher<ActuatorStateMsg>> rt_actuator_pub_;
+  ActuatorStateMsg actuator_msg_;
 };
 
 }  // namespace arm_control
