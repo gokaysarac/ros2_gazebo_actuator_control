@@ -82,6 +82,14 @@ Known issue: when the launch ends by itself, the Gazebo server started by the `g
 can keep running in the background (the script stops it). Check with `pgrep -fa arm_empty.sdf`
 before the next run and stop it with `pkill -INT -f arm_empty.sdf`.
 
+Run the control law on the **OpenRB-150 microcontroller** instead of the PC
+(processor-in-the-loop; firmware setup and upload in [arm_firmware/](arm_firmware/README.md)):
+```bash
+ros2 launch arm_gazebo sim.launch.py control_location:=mcu mcu_port:=/dev/ttyACM0
+./src/ros2_gazebo_actuator_control/scripts/run_pil.sh          # benchmark + experiment + comparison
+./src/ros2_gazebo_actuator_control/scripts/run_pil.sh virtual  # same without hardware
+```
+
 With `controller:=effort_controller`, command joint torques directly ([shoulder, elbow] in N·m):
 ```bash
 ros2 topic pub -r 10 /effort_controller/commands std_msgs/msg/Float64MultiArray "{data: [5.0, 0.0]}"
@@ -92,8 +100,9 @@ the command (10.3 N·m · sin q = 5 N·m).
 ## Controller
 Per joint: `τ = sat(kp·e + I + kd·ė + τ_gravity)` with anti-windup (conditional integration),
 `ė = q̇_ref − q̇` from the measured velocity (no differentiated noise), and model-based
-gravity feedforward. The PID core is plain
-C++ without ROS so it can also run on a microcontroller. Details and step-response results:
+gravity feedforward. The control law (`ArmControlLaw`: PID + gravity model) is plain C++
+without ROS; it runs inside the ros2_control loop or on the OpenRB-150
+(`control_location:=pc|mcu`). Details and step-response results:
 [docs/notes/phase3_pid_controller.md](docs/notes/phase3_pid_controller.md).
 
 ## Actuator models
@@ -149,6 +158,37 @@ What the data shows:
 Per-run plots (angle, error, requested vs. delivered torque): `docs/results/run_<actuator>.png`.
 Method, metric definitions and a discussion of the results:
 [docs/notes/phase5_experiments.md](docs/notes/phase5_experiments.md).
+
+### Control law on the microcontroller (processor-in-the-loop)
+The same experiment with the PID + gravity feedforward running on an **OpenRB-150**
+(SAMD21 Cortex-M0+, 48 MHz, no FPU) over USB, Gazebo as the plant. The board runs the same
+C++ classes as the PC controller (`ArmControlLaw`); a binary protocol with CRC-16 carries
+measurements and torques.
+
+![PC vs MCU](docs/results/pil/pil_tracking.png)
+
+| | PC | OpenRB-150 |
+|---|---|---|
+| Elbow RMS error during moves [rad] | 0.065 | 0.066 |
+| Elbow max deviation with 1 kg [rad] | 0.329 | 0.329 |
+| Control loop rate | 1000 /s | 737 /s |
+| Round trip PC → MCU → PC (median / max) | – | 1.42 / 2.45 ms |
+| Control law compute time (median) | ≈ 1 µs | 590 µs (software floating point) |
+| Age of the applied torque (median / max) | 0 (same cycle) | 3 / 5 ms |
+| Timeouts / CRC errors | – | 0 / 0 in 22 671 cycles |
+
+- The tracking is practically the same. Each joint loop has ≈ 73° phase margin at a
+  crossover of ≈ 22 rad/s, so it tolerates ≈ 57 ms of delay; the MCU adds at most 5 ms.
+- The round trip is ≈ 0.6 ms control law (double precision emulated in software on the M0+)
+  plus ≈ 0.8 ms USB and Linux.
+- The spikes in the difference plot at payload on/off are not caused by the MCU: the
+  payload reached Gazebo 17 ms after the event in the PC run and 55 ms in the MCU run.
+
+![Timing](docs/results/pil/pil_timing.png)
+
+Full table: [docs/results/pil/pil_results.md](docs/results/pil/pil_results.md); design,
+timing analysis and limitations:
+[docs/notes/phase6_processor_in_the_loop.md](docs/notes/phase6_processor_in_the_loop.md).
 
 ## Design decisions
 <!-- TODO -->

@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'experiment_runner = arm_analysis.experiment_runner:main',
             'analyze_experiments = arm_analysis.analyze:main',
+            'analyze_pil = arm_analysis.pil:main',
         ],
     },
 )

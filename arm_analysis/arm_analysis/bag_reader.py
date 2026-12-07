@@ -27,6 +27,7 @@ from rosidl_runtime_py.utilities import get_message
 CONTROLLER_STATE = '/arm_pid_controller/controller_state'
 ACTUATOR_STATE = '/arm_pid_controller/actuator_state'
 EVENTS = '/experiment/event'
+PIL_STATE = '/arm_pid_controller/pil_state'
 
 
 @dataclass
@@ -45,6 +46,10 @@ class Run:
     actuator: np.ndarray     # (M, J, 4) [tau_cmd, tau_joint, aux0, aux1]
     actuator_fields: List[str]
     events: List[Tuple[float, Dict]] = field(default_factory=list)
+    # Processor-in-the-loop runs only (control_location:=mcu): link timing per control cycle
+    t_pil: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    pil: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
+    pil_fields: List[str] = field(default_factory=list)
 
     def event_times(self, event_type: str) -> List[float]:
         return [t for t, e in self.events if e.get('type') == event_type]
@@ -55,8 +60,8 @@ def read_run(bag_path: str) -> Run:
     reader.open(StorageOptions(uri=bag_path, storage_id='mcap'), ConverterOptions('', ''))
     types = {t.name: get_message(t.type) for t in reader.get_all_topics_and_types()}
 
-    ctrl, act, events = [], [], []
-    joints, act_fields = [], []
+    ctrl, act, events, pil = [], [], [], []
+    joints, act_fields, pil_fields = [], [], []
     while reader.has_next():
         topic, data, t_ns = reader.read_next()
         if topic == CONTROLLER_STATE:
@@ -70,6 +75,11 @@ def read_run(bag_path: str) -> Run:
             if msg.layout.dim:
                 act_fields = msg.layout.dim[1].label.split(',')
             act.append([t_ns * 1e-9] + list(msg.data))
+        elif topic == PIL_STATE:
+            msg = deserialize_message(data, types[topic])
+            if msg.layout.dim:
+                pil_fields = msg.layout.dim[0].label.split(',')
+            pil.append([t_ns * 1e-9] + list(msg.data))
         elif topic == EVENTS:
             msg = deserialize_message(data, types[topic])
             events.append((t_ns * 1e-9, json.loads(msg.data)))
@@ -84,6 +94,7 @@ def read_run(bag_path: str) -> Run:
     n_joints = len(joints)
     per_joint = c[:, 1:].reshape(len(c), n_joints, 5)
     a = np.array(act) if act else np.zeros((0, 1 + 4 * n_joints))
+    p = np.array(pil) if pil else np.zeros((0, 1))
     return Run(
         label=label,
         joints=joints,
@@ -97,4 +108,7 @@ def read_run(bag_path: str) -> Run:
         actuator=a[:, 1:].reshape(len(a), n_joints, 4),
         actuator_fields=act_fields,
         events=[(t - t0, e) for t, e in events],
+        t_pil=p[:, 0] - t0,
+        pil=p[:, 1:],
+        pil_fields=pil_fields,
     )

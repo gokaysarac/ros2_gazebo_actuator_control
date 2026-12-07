@@ -20,6 +20,8 @@ def generate_launch_description():
     use_rviz = LaunchConfiguration('rviz')
     controller = LaunchConfiguration('controller')
     actuator_model = LaunchConfiguration('actuator_model')
+    control_location = LaunchConfiguration('control_location')
+    mcu_port = LaunchConfiguration('mcu_port')
     initial_shoulder = LaunchConfiguration('initial_shoulder')
     initial_elbow = LaunchConfiguration('initial_elbow')
 
@@ -80,13 +82,17 @@ def generate_launch_description():
         arguments=['joint_state_broadcaster'],
         output='screen',
     )
-    # actuator_model is passed as a parameter override to the controller node
-    # (ignored by controllers that do not use it).
+    # actuator_model, control_location and mcu.port are passed as parameter overrides to
+    # the controller node (ignored by controllers that do not use them).
     controller_spawner = Node(
         package='controller_manager',
         executable='spawner',
-        # '=' form, because a value starting with '-' would be parsed as a new option.
-        arguments=[controller, ['--controller-ros-args=-p actuator_model:=', actuator_model]],
+        # '=' form, because a value starting with '-' would be parsed as a new option;
+        # one --controller-ros-args per parameter.
+        arguments=[controller,
+                   ['--controller-ros-args=-p actuator_model:=', actuator_model],
+                   ['--controller-ros-args=-p control_location:=', control_location],
+                   ['--controller-ros-args=-p mcu.port:=', mcu_port]],
         output='screen',
     )
 
@@ -107,6 +113,11 @@ def generate_launch_description():
         DeclareLaunchArgument('actuator_model', default_value='ideal',
                               description='ideal | dc_gearmotor | series_elastic | '
                                           'pneumatic_muscle'),
+        DeclareLaunchArgument('control_location', default_value='pc',
+                              description='pc | mcu (control law on the OpenRB-150, '
+                                          'processor-in-the-loop)'),
+        DeclareLaunchArgument('mcu_port', default_value='/dev/ttyACM0',
+                              description='Serial port of the MCU (control_location:=mcu)'),
         DeclareLaunchArgument('initial_shoulder', default_value='0.0',
                               description='Initial shoulder angle [rad]'),
         DeclareLaunchArgument('initial_elbow', default_value='0.0',

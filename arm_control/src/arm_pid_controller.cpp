@@ -55,6 +55,13 @@ CallbackReturn ArmPidController::on_init()
     auto_declare<double>("gravity_compensation.forearm_com", 0.0);
     auto_declare<double>("gravity_compensation.hand_mass", 0.0);
     auto_declare<double>("gravity_compensation.hand_com", 0.0);
+
+    auto_declare<std::string>("control_location", "pc");  // pc | mcu
+    auto_declare<std::string>("mcu.port", "/dev/ttyACM0");
+    auto_declare<int>("mcu.baud", 115200);                // ignored by USB CDC devices
+    auto_declare<double>("mcu.reply_timeout", 0.01);      // s
+    auto_declare<double>("mcu.command_timeout", 0.05);    // s
+    auto_declare<double>("mcu.config_timeout", 2.0);      // s
   } catch (const std::exception & e) {
     RCLCPP_ERROR(get_node()->get_logger(), "Exception in on_init: %s", e.what());
     return CallbackReturn::ERROR;
@@ -73,54 +80,18 @@ CallbackReturn ArmPidController::on_configure(const rclcpp_lifecycle::State &)
     return CallbackReturn::ERROR;
   }
   const std::size_t n = joint_names_.size();
-
-  // Per-joint gains: gains.<joint>.{kp, ki, kd, i_max, u_max}
-  pids_.assign(n, Pid());
-  for (std::size_t i = 0; i < n; ++i) {
-    const std::string prefix = "gains." + joint_names_[i] + ".";
-    PidGains g;
-    g.kp = auto_declare<double>(prefix + "kp", 0.0);
-    g.ki = auto_declare<double>(prefix + "ki", 0.0);
-    g.kd = auto_declare<double>(prefix + "kd", 0.0);
-    g.i_max = auto_declare<double>(prefix + "i_max", 0.0);
-    g.u_max = auto_declare<double>(prefix + "u_max", 0.0);
-    if (!pids_[i].set_gains(g)) {
-      RCLCPP_ERROR(
-        logger, "Invalid gains for joint '%s' (all must be >= 0, u_max > 0).",
-        joint_names_[i].c_str());
-      return CallbackReturn::ERROR;
-    }
-    RCLCPP_INFO(
-      logger, "%s: kp=%.3g ki=%.3g kd=%.3g i_max=%.3g u_max=%.3g", joint_names_[i].c_str(),
-      g.kp, g.ki, g.kd, g.i_max, g.u_max);
+  if (n != kJoints) {
+    RCLCPP_ERROR(logger, "Expected exactly %zu joints [shoulder, elbow], got %zu.", kJoints, n);
+    return CallbackReturn::ERROR;
   }
 
-  gravity_ff_enabled_ = node->get_parameter("gravity_compensation.enabled").as_bool();
-  gravity_ff_scale_ = node->get_parameter("gravity_compensation.scale").as_double();
-  if (gravity_ff_enabled_) {
-    if (n != 2) {
-      RCLCPP_ERROR(logger, "Gravity compensation needs exactly 2 joints [shoulder, elbow].");
-      return CallbackReturn::ERROR;
-    }
-    ArmGravityParams p;
-    p.gravity = node->get_parameter("gravity_compensation.gravity").as_double();
-    p.upper_arm_mass = node->get_parameter("gravity_compensation.upper_arm_mass").as_double();
-    p.upper_arm_com = node->get_parameter("gravity_compensation.upper_arm_com").as_double();
-    p.upper_arm_length = node->get_parameter("gravity_compensation.upper_arm_length").as_double();
-    p.forearm_mass = node->get_parameter("gravity_compensation.forearm_mass").as_double();
-    p.forearm_com = node->get_parameter("gravity_compensation.forearm_com").as_double();
-    p.hand_mass = node->get_parameter("gravity_compensation.hand_mass").as_double();
-    p.hand_com = node->get_parameter("gravity_compensation.hand_com").as_double();
-    if (!gravity_model_.set_params(p) || !std::isfinite(gravity_ff_scale_)) {
-      RCLCPP_ERROR(logger, "Invalid gravity_compensation parameters.");
-      return CallbackReturn::ERROR;
-    }
-    RCLCPP_INFO(
-      logger, "Gravity compensation on: a1=%.4f kg*m, a2=%.4f kg*m, scale=%.2f",
-      gravity_model_.a1(), gravity_model_.a2(), gravity_ff_scale_);
+  if (!configure_control_law()) {
+    return CallbackReturn::ERROR;
   }
-
   if (!configure_actuators()) {
+    return CallbackReturn::ERROR;
+  }
+  if (!configure_mcu_link()) {
     return CallbackReturn::ERROR;
   }
 
@@ -129,7 +100,6 @@ CallbackReturn ArmPidController::on_configure(const rclcpp_lifecycle::State &)
   reference_velocity_.assign(n, 0.0);
   positions_.assign(n, 0.0);
   velocities_.assign(n, 0.0);
-  gravity_torques_.assign(n, 0.0);
 
   reference_sub_ = node->create_subscription<ReferenceMsg>(
     "~/reference", rclcpp::SystemDefaultsQoS(),
@@ -157,7 +127,106 @@ CallbackReturn ArmPidController::on_configure(const rclcpp_lifecycle::State &)
   actuator_msg_.layout.dim[1].size = static_cast<uint32_t>(kActuatorFields);
   actuator_msg_.layout.dim[1].stride = static_cast<uint32_t>(kActuatorFields);
 
+  if (on_mcu_) {
+    // Link timing and health, one sample per control cycle (for the PC vs MCU analysis).
+    pil_pub_ = node->create_publisher<PilStateMsg>("~/pil_state", rclcpp::SystemDefaultsQoS());
+    rt_pil_pub_ = std::make_unique<realtime_tools::RealtimePublisher<PilStateMsg>>(pil_pub_);
+    pil_msg_.layout.dim.resize(1);
+    pil_msg_.layout.dim[0].label =
+      "torque_age_ms,round_trip_us,mcu_compute_us,replies,timeouts,crc_errors,fault";
+    pil_msg_.layout.dim[0].size = 7;
+    pil_msg_.layout.dim[0].stride = 7;
+    pil_msg_.data.assign(7, 0.0);
+  }
+
   return CallbackReturn::SUCCESS;
+}
+
+// Gains (gains.<joint>.*) and gravity model (gravity_compensation.*) -> ArmControlLaw.
+bool ArmPidController::configure_control_law()
+{
+  auto node = get_node();
+  const auto logger = node->get_logger();
+
+  for (std::size_t i = 0; i < kJoints; ++i) {
+    const std::string prefix = "gains." + joint_names_[i] + ".";
+    PidGains & g = gains_[i];
+    g.kp = auto_declare<double>(prefix + "kp", 0.0);
+    g.ki = auto_declare<double>(prefix + "ki", 0.0);
+    g.kd = auto_declare<double>(prefix + "kd", 0.0);
+    g.i_max = auto_declare<double>(prefix + "i_max", 0.0);
+    g.u_max = auto_declare<double>(prefix + "u_max", 0.0);
+    RCLCPP_INFO(
+      logger, "%s: kp=%.3g ki=%.3g kd=%.3g i_max=%.3g u_max=%.3g", joint_names_[i].c_str(),
+      g.kp, g.ki, g.kd, g.i_max, g.u_max);
+  }
+  if (!law_.set_gains(gains_)) {
+    RCLCPP_ERROR(logger, "Invalid gains (all must be >= 0, u_max > 0).");
+    return false;
+  }
+
+  gravity_ff_enabled_ = node->get_parameter("gravity_compensation.enabled").as_bool();
+  gravity_ff_scale_ = node->get_parameter("gravity_compensation.scale").as_double();
+  ArmGravityParams & p = gravity_params_;
+  p.gravity = node->get_parameter("gravity_compensation.gravity").as_double();
+  p.upper_arm_mass = node->get_parameter("gravity_compensation.upper_arm_mass").as_double();
+  p.upper_arm_com = node->get_parameter("gravity_compensation.upper_arm_com").as_double();
+  p.upper_arm_length = node->get_parameter("gravity_compensation.upper_arm_length").as_double();
+  p.forearm_mass = node->get_parameter("gravity_compensation.forearm_mass").as_double();
+  p.forearm_com = node->get_parameter("gravity_compensation.forearm_com").as_double();
+  p.hand_mass = node->get_parameter("gravity_compensation.hand_mass").as_double();
+  p.hand_com = node->get_parameter("gravity_compensation.hand_com").as_double();
+  if (!gravity_ff_enabled_) {
+    law_.disable_gravity_compensation();
+    return true;
+  }
+  if (!law_.set_gravity_compensation(p, gravity_ff_scale_)) {
+    RCLCPP_ERROR(logger, "Invalid gravity_compensation parameters.");
+    return false;
+  }
+  RCLCPP_INFO(
+    logger, "Gravity compensation on: a1=%.4f kg*m, a2=%.4f kg*m, scale=%.2f",
+    law_.gravity_model().a1(), law_.gravity_model().a2(), gravity_ff_scale_);
+  return true;
+}
+
+// control_location = mcu: open the serial port now (non-realtime); the configuration is sent
+// on every activation, which also resets the MCU's integrators.
+bool ArmPidController::configure_mcu_link()
+{
+  auto node = get_node();
+  const auto logger = node->get_logger();
+  const std::string location = node->get_parameter("control_location").as_string();
+  if (location != "pc" && location != "mcu") {
+    RCLCPP_ERROR(logger, "control_location must be 'pc' or 'mcu', got '%s'.", location.c_str());
+    return false;
+  }
+  on_mcu_ = location == "mcu";
+  pil_link_.reset();
+  if (!on_mcu_) {
+    RCLCPP_INFO(logger, "Control law runs on the PC.");
+    return true;
+  }
+  mcu_port_ = node->get_parameter("mcu.port").as_string();
+  mcu_baud_ = static_cast<int>(node->get_parameter("mcu.baud").as_int());
+  mcu_reply_timeout_ = node->get_parameter("mcu.reply_timeout").as_double();
+  mcu_command_timeout_ = node->get_parameter("mcu.command_timeout").as_double();
+  mcu_config_timeout_ = node->get_parameter("mcu.config_timeout").as_double();
+  if (!(mcu_reply_timeout_ > 0.0) || !(mcu_command_timeout_ > 0.0) ||
+    !(mcu_config_timeout_ > 0.0))
+  {
+    RCLCPP_ERROR(logger, "mcu.*_timeout parameters must be > 0.");
+    return false;
+  }
+  pil_link_ = std::make_unique<PilLink>();
+  std::string error;
+  if (!pil_link_->open(mcu_port_, mcu_baud_, error)) {
+    RCLCPP_ERROR(logger, "MCU serial port: %s", error.c_str());
+    pil_link_.reset();
+    return false;
+  }
+  RCLCPP_INFO(logger, "Control law runs on the MCU at %s.", mcu_port_.c_str());
+  return true;
 }
 
 // Parameters: actuator_model: <type>, and per joint actuators.<type>.<joint>.<name>.
@@ -236,20 +305,34 @@ CallbackReturn ArmPidController::on_activate(const rclcpp_lifecycle::State &)
   reference_ = positions_;
   std::fill(reference_velocity_.begin(), reference_velocity_.end(), 0.0);
   reference_buffer_.writeFromNonRT(std::shared_ptr<ReferenceMsg>());  // drop stale messages
-  for (auto & pid : pids_) {
-    pid.reset();
-  }
+  law_.reset();
 
   // Start the actuators already holding the arm against gravity (pre-loaded spring,
   // pressurised muscles, motor current), so activation does not drop the arm.
-  std::fill(gravity_torques_.begin(), gravity_torques_.end(), 0.0);
-  if (gravity_ff_enabled_) {
-    gravity_model_.torques(positions_[0], positions_[1], gravity_torques_[0], gravity_torques_[1]);
-    gravity_torques_[0] *= gravity_ff_scale_;
-    gravity_torques_[1] *= gravity_ff_scale_;
-  }
+  const double q[kJoints] = {positions_[0], positions_[1]};
+  double tau_gravity[kJoints];
+  law_.gravity_torques(q, tau_gravity);
   for (std::size_t i = 0; i < actuators_.size(); ++i) {
-    actuators_[i]->reset(positions_[i], velocities_[i], gravity_torques_[i]);
+    actuators_[i]->reset(positions_[i], velocities_[i], tau_gravity[i]);
+  }
+
+  if (on_mcu_) {
+    // Send gains + gravity model from this controller's YAML: one source of truth, nothing
+    // hard-coded in the firmware. Blocks until acknowledged (a few ms, only on activation).
+    pil_link_->stop();
+    std::string error;
+    const auto config = pil::make_config(gains_, gravity_ff_enabled_, gravity_params_,
+        gravity_ff_scale_);
+    if (!pil_link_->configure(config, static_cast<int>(mcu_config_timeout_ * 1000.0), error) ||
+      !pil_link_->start(static_cast<int>(mcu_reply_timeout_ * 1e6), error))
+    {
+      RCLCPP_ERROR(get_node()->get_logger(), "MCU: %s", error.c_str());
+      return CallbackReturn::ERROR;
+    }
+    pil_sample_ = PilSample();
+    first_update_ = true;
+    mcu_fault_ = false;
+    RCLCPP_INFO(get_node()->get_logger(), "MCU configured, link running.");
   }
   return CallbackReturn::SUCCESS;
 }
@@ -258,6 +341,9 @@ CallbackReturn ArmPidController::on_deactivate(const rclcpp_lifecycle::State &)
 {
   // Leave the actuators torque-free when the controller stops.
   zero_commands();
+  if (pil_link_) {
+    pil_link_->stop();  // the MCU resets its integrators after its State timeout
+  }
   return CallbackReturn::SUCCESS;
 }
 
@@ -300,22 +386,31 @@ return_type ArmPidController::update(const rclcpp::Time & time, const rclcpp::Du
     return return_type::ERROR;
   }
 
-  // 3. Gravity feedforward from the *measured* configuration.
-  if (gravity_ff_enabled_) {
-    gravity_model_.torques(positions_[0], positions_[1], gravity_torques_[0], gravity_torques_[1]);
-    gravity_torques_[0] *= gravity_ff_scale_;
-    gravity_torques_[1] *= gravity_ff_scale_;
+  // 3. Control law: tau_cmd = sat(PID + gravity feedforward), on the PC or on the MCU.
+  const double dt = period.seconds();
+  for (std::size_t i = 0; i < kJoints; ++i) {
+    law_in_.q_ref[i] = reference_[i];
+    law_in_.q_dot_ref[i] = reference_velocity_[i];
+    law_in_.q[i] = positions_[i];
+    law_in_.q_dot[i] = velocities_[i];
+  }
+  law_in_.dt = dt;
+  double tau_cmd[kJoints];
+  if (on_mcu_) {
+    exchange_with_mcu(time, tau_cmd);
+  } else {
+    law_.compute(law_in_, law_out_);
+    tau_cmd[0] = law_out_.tau[0];
+    tau_cmd[1] = law_out_.tau[1];
   }
 
-  // 4. PID per joint -> actuator model -> joint torque command.
-  const double dt = period.seconds();
-  for (std::size_t i = 0; i < n; ++i) {
+  // 4. Actuator model -> joint torque command.
+  for (std::size_t i = 0; i < kJoints; ++i) {
     const double error = reference_[i] - positions_[i];
-    // e_dot = q_dot_ref - q_dot. Both velocities are given (reference) or measured, so
-    // nothing is differentiated numerically and a position step causes no derivative kick.
-    // Without a velocity reference (steps) this is -q_dot.
+    // e_dot = q_dot_ref - q_dot (see ArmControlLaw); recomputed here for logging, because in
+    // mcu mode the law's own values stay on the MCU.
     const double error_dot = reference_velocity_[i] - velocities_[i];
-    const double tau = pids_[i].update(error, error_dot, dt, gravity_torques_[i]);
+    const double tau = tau_cmd[i];
 
     // The physical actuator decides what torque actually reaches the joint.
     const double tau_joint = actuators_[i]->update(tau, positions_[i], velocities_[i], dt);
@@ -345,8 +440,65 @@ return_type ArmPidController::update(const rclcpp::Time & time, const rclcpp::Du
   state_msg_.header.stamp = time;
   rt_state_pub_->try_publish(state_msg_);
   rt_actuator_pub_->try_publish(actuator_msg_);
+  if (on_mcu_) {
+    rt_pil_pub_->try_publish(pil_msg_);
+  }
 
   return return_type::OK;
+}
+
+void ArmPidController::exchange_with_mcu(const rclcpp::Time & time, double (& tau)[kJoints])
+{
+  const double now = time.seconds();
+  if (first_update_) {
+    activation_time_ = now;
+    first_update_ = false;
+  }
+
+  // Hand the newest measurement to the I/O thread (never blocks) ...
+  PilRequest request;
+  for (std::size_t i = 0; i < kJoints; ++i) {
+    request.q_ref[i] = law_in_.q_ref[i];
+    request.q_dot_ref[i] = law_in_.q_dot_ref[i];
+    request.q[i] = law_in_.q[i];
+    request.q_dot[i] = law_in_.q_dot[i];
+  }
+  request.time = now;
+  pil_link_->submit(request);
+
+  // ... and apply the newest torque the MCU has returned (zero-order hold). It was computed
+  // from an older measurement: that delay is what processor-in-the-loop makes visible.
+  pil_link_->latest(pil_sample_);  // keeps the previous sample if the slot is busy
+  const bool have_torque = pil_sample_.count > 0;
+  const double age = have_torque ? now - pil_sample_.state_time : now - activation_time_;
+  const auto stats = pil_link_->stats();
+  const bool not_configured = have_torque && (pil_sample_.flags & pil::kFlagNotConfigured);
+
+  // Fail-safe: no fresh torque (MCU stopped, cable pulled) -> zero torque, like the PID's
+  // NaN fail-safe. Not latched: the loop continues when the MCU answers again.
+  mcu_fault_ = age > mcu_command_timeout_ || not_configured || stats.failed;
+  if (mcu_fault_ || !have_torque) {
+    tau[0] = 0.0;
+    tau[1] = 0.0;
+    if (mcu_fault_) {
+      RCLCPP_ERROR_THROTTLE(
+        get_node()->get_logger(), *get_node()->get_clock(), 2000,
+        "MCU torque is %.1f ms old (limit %.1f ms)%s%s: commanding zero torque.", age * 1e3,
+        mcu_command_timeout_ * 1e3, not_configured ? ", MCU not configured" : "",
+        stats.failed ? ", serial port failed" : "");
+    }
+  } else {
+    tau[0] = pil_sample_.tau[0];
+    tau[1] = pil_sample_.tau[1];
+  }
+
+  pil_msg_.data[0] = age * 1e3;
+  pil_msg_.data[1] = pil_sample_.round_trip_us;
+  pil_msg_.data[2] = pil_sample_.compute_us;
+  pil_msg_.data[3] = static_cast<double>(stats.replies);
+  pil_msg_.data[4] = static_cast<double>(stats.timeouts);
+  pil_msg_.data[5] = static_cast<double>(stats.crc_errors);
+  pil_msg_.data[6] = mcu_fault_ ? 1.0 : 0.0;
 }
 
 bool ArmPidController::read_joint_states(

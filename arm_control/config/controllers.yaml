@@ -74,6 +74,21 @@ arm_pid_controller:
     # ---------------------------------------------------------------------------------
     actuator_model: ideal
 
+    # ---------------------------------------------------------------------------------
+    # Where the control law (PID + gravity feedforward) runs:
+    #   pc:  inside this controller
+    #   mcu: on the OpenRB-150 over USB serial (processor-in-the-loop, Phase 6). The gains
+    #        and gravity model above are sent to the MCU on activation.
+    # Launch argument: control_location:=pc|mcu, mcu_port:=/dev/ttyACM0
+    # ---------------------------------------------------------------------------------
+    control_location: pc
+    mcu:
+      port: /dev/ttyACM0
+      baud: 115200            # ignored by the OpenRB-150's native USB (always full speed)
+      reply_timeout: 0.01     # s, stop waiting for one reply and send the newest state
+      command_timeout: 0.05   # s, newest MCU torque older than this -> zero torque (fail-safe)
+      config_timeout: 2.0     # s, wait for the MCU to acknowledge the configuration
+
     actuators:
       dc_gearmotor:
         shoulder_pitch_joint:

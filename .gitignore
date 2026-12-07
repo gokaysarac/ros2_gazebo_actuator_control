@@ -20,3 +20,4 @@ bags/
 
 # Arduino build output
 arm_firmware/**/build/
+arm_firmware/arm_pil/src/core/
