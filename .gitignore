@@ -1,0 +1,22 @@
+# colcon (in case the repo is built standalone)
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Recorded data
+bags/
+*.db3
+*.mcap
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Arduino build output
+arm_firmware/**/build/
