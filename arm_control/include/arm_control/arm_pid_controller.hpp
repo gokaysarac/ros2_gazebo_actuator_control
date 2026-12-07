@@ -46,7 +46,8 @@ namespace arm_control
  *   command: <joint>/effort
  *   state:   <joint>/position, <joint>/velocity
  * Topics
- *   ~/reference       (std_msgs/Float64MultiArray)  joint position references [rad], in `joints` order
+ *   ~/reference       (std_msgs/Float64MultiArray)  in `joints` order: n positions [rad],
+ *                      or n positions followed by n velocities [rad/s] (trajectory following)
  *   ~/controller_state (control_msgs/MultiDOFStateStamped)  reference, feedback, error,
  *                      output (= tau_cmd, the controller's torque request)
  *   ~/actuator_state  (std_msgs/Float64MultiArray)  per joint [tau_cmd, tau_joint, aux0, aux1];
@@ -97,7 +98,8 @@ private:
   // realtime update() loop through a lock-free buffer.
   rclcpp::Subscription<ReferenceMsg>::SharedPtr reference_sub_;
   realtime_tools::RealtimeBuffer<std::shared_ptr<ReferenceMsg>> reference_buffer_;
-  std::vector<double> reference_;
+  std::vector<double> reference_;           // [rad]
+  std::vector<double> reference_velocity_;  // [rad/s], 0 for position-only references
 
   // Preallocated buffers: no memory allocation inside update().
   std::vector<double> positions_;

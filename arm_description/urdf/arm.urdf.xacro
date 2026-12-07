@@ -164,6 +164,12 @@
     <xacro:arm_ros2_control_gazebo controllers_file="$(arg controllers_file)"
                                    initial_shoulder="$(arg initial_shoulder)"
                                    initial_elbow="$(arg initial_elbow)"/>
+
+    <!-- Keep hand_link as its own link in Gazebo (fixed joints are merged by default),
+         so a payload force can be applied exactly at the hand's centre of mass. -->
+    <gazebo reference="wrist_fixed_joint">
+      <preserveFixedJoint>true</preserveFixedJoint>
+    </gazebo>
   </xacro:if>
 
 </robot>

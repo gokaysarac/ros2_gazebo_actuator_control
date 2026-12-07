@@ -63,8 +63,24 @@ Send a joint position reference ([shoulder, elbow] in rad):
 ```bash
 ros2 topic pub --once /arm_pid_controller/reference std_msgs/msg/Float64MultiArray "{data: [1.0, 0.8]}"
 ```
-Reference, measurement, error and torque of each joint are published on
-`/arm_pid_controller/controller_state` (`control_msgs/MultiDOFStateStamped`).
+Appending velocities (`{data: [q_s, q_e, q̇_s, q̇_e]}`) makes the controller follow a moving
+reference (used by the trajectory experiments). Reference, measurement, error and torque of
+each joint are published on `/arm_pid_controller/controller_state`
+(`control_msgs/MultiDOFStateStamped`).
+
+Run the recorded experiment (reach trajectories + 1 kg payload, see [Results](#results)) for
+every actuator and regenerate the plots and table in `docs/results/`:
+```bash
+./src/ros2_gazebo_actuator_control/scripts/run_experiments.sh
+```
+or a single run, recorded to `bags/reach_and_payload_<model>`:
+```bash
+ros2 launch arm_bringup experiment.launch.py actuator_model:=series_elastic
+ros2 run arm_analysis analyze_experiments bags/reach_and_payload_series_elastic --out /tmp/results
+```
+Known issue: when the launch ends by itself, the Gazebo server started by the `gz sim` wrapper
+can keep running in the background (the script stops it). Check with `pgrep -fa arm_empty.sdf`
+before the next run and stop it with `pkill -INT -f arm_empty.sdf`.
 
 With `controller:=effort_controller`, command joint torques directly ([shoulder, elbow] in N·m):
 ```bash
@@ -75,7 +91,8 @@ the command (10.3 N·m · sin q = 5 N·m).
 
 ## Controller
 Per joint: `τ = sat(kp·e + I + kd·ė + τ_gravity)` with anti-windup (conditional integration),
-derivative on the measured velocity, and model-based gravity feedforward. The PID core is plain
+`ė = q̇_ref − q̇` from the measured velocity (no differentiated noise), and model-based
+gravity feedforward. The PID core is plain
 C++ without ROS so it can also run on a microcontroller. Details and step-response results:
 [docs/notes/phase3_pid_controller.md](docs/notes/phase3_pid_controller.md).
 
@@ -95,7 +112,43 @@ Per-joint actuator signals (current, spring deflection, muscle pressures) are pu
 [docs/notes/phase4_actuator_models.md](docs/notes/phase4_actuator_models.md).
 
 ## Results
-<!-- TODO: metrics table and plots per actuator model -->
+One experiment, the same controller and gains, four actuators. The arm reaches through three
+poses along minimum-jerk trajectories, picks up a **1 kg** object at the hand (a constant
+downward force), holds it for 4 s, drops it and returns. The experiment is defined in
+[`arm_bringup/config/experiments.yaml`](arm_bringup/config/experiments.yaml), recorded with
+rosbag2 and evaluated by `arm_analysis` (`scripts/run_experiments.sh` reproduces everything).
+
+![Tracking error](docs/results/compare_tracking_error.png)
+
+Elbow (angles in rad, full table for both joints in [docs/results/results.md](docs/results/results.md)):
+
+| Actuator | RMS error during moves | Max error during moves | Max deviation with 1 kg | Error after 4 s with 1 kg | RMS(requested − delivered torque) [N·m] |
+|---|---|---|---|---|---|
+| Ideal torque source | 0.065 | 0.165 | 0.329 | 0.141 | 0.00 |
+| DC gearmotor | 0.085 | 0.202 | 0.300 | 0.168 | 0.27 |
+| Series-elastic | 0.065 | 0.165 | 0.329 | 0.141 | 0.03 |
+| Pneumatic muscles | 0.076 | 0.186 | 0.330 | 0.141 | 0.13 |
+
+What the data shows:
+- **The controller limits performance more than the actuators do.** All four reject the
+  payload in the same slow way. The error decays with a time constant of ≈ 4 s, which equals
+  kp/ki, the slow closed-loop pole created by the small integral gain chosen in Phase 3 to
+  avoid overshoot. The errors during moves most likely come from the missing inertia (acceleration)
+  feedforward: the PID only produces the accelerating torque after an error has built up.
+- **Series-elastic ≈ ideal** (its blue/green lines lie on top of each other): its inner torque
+  loop is much faster than the arm loop, so the spring is transparent at these speeds. During
+  fast moves its torque shows a ~170 Hz ripple of up to 1.2 N·m.
+- **DC gearmotor:** friction makes the joint *stick*. It deflects less under the payload but
+  stays put until the integrator overcomes friction (the flat part of the orange line), and
+  leaves small steady errors after moves. Elbow RMS error +30 %.
+- **Pneumatic muscles:** the valve/pressure lag overshoots the delivered torque (16.5 vs
+  15.3 N·m on the shoulder) and adds tracking error (elbow RMS +17 %).
+
+![Payload](docs/results/compare_payload.png)
+
+Per-run plots (angle, error, requested vs. delivered torque): `docs/results/run_<actuator>.png`.
+Method, metric definitions and a discussion of the results:
+[docs/notes/phase5_experiments.md](docs/notes/phase5_experiments.md).
 
 ## Design decisions
 <!-- TODO -->

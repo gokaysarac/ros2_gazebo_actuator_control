@@ -126,6 +126,7 @@ CallbackReturn ArmPidController::on_configure(const rclcpp_lifecycle::State &)
 
   // Allocate everything update() needs, here and not in the realtime loop.
   reference_.assign(n, 0.0);
+  reference_velocity_.assign(n, 0.0);
   positions_.assign(n, 0.0);
   velocities_.assign(n, 0.0);
   gravity_torques_.assign(n, 0.0);
@@ -233,6 +234,7 @@ CallbackReturn ArmPidController::on_activate(const rclcpp_lifecycle::State &)
     return CallbackReturn::ERROR;
   }
   reference_ = positions_;
+  std::fill(reference_velocity_.begin(), reference_velocity_.end(), 0.0);
   reference_buffer_.writeFromNonRT(std::shared_ptr<ReferenceMsg>());  // drop stale messages
   for (auto & pid : pids_) {
     pid.reset();
@@ -269,19 +271,24 @@ return_type ArmPidController::update(const rclcpp::Time & time, const rclcpp::Du
   const std::size_t n = joint_names_.size();
 
   // 1. Take over a new reference if one arrived and it is valid.
+  //    n values: positions (velocity reference 0, e.g. steps);
+  //    2n values: positions followed by velocities (trajectories).
   const auto * new_ref = reference_buffer_.readFromRT();
   if (new_ref && *new_ref) {
     const auto & data = (*new_ref)->data;
-    if (data.size() == n) {
+    if (data.size() == n || data.size() == 2 * n) {
+      const bool has_velocity = data.size() == 2 * n;
       for (std::size_t i = 0; i < n; ++i) {
-        if (std::isfinite(data[i])) {
+        const double v = has_velocity ? data[n + i] : 0.0;
+        if (std::isfinite(data[i]) && std::isfinite(v)) {
           reference_[i] = data[i];
+          reference_velocity_[i] = v;
         }
       }
     } else {
       RCLCPP_WARN_THROTTLE(
         get_node()->get_logger(), *get_node()->get_clock(), 2000,
-        "Reference has %zu values, expected %zu; ignored.", data.size(), n);
+        "Reference has %zu values, expected %zu or %zu; ignored.", data.size(), n, 2 * n);
     }
   }
 
@@ -304,9 +311,10 @@ return_type ArmPidController::update(const rclcpp::Time & time, const rclcpp::Du
   const double dt = period.seconds();
   for (std::size_t i = 0; i < n; ++i) {
     const double error = reference_[i] - positions_[i];
-    // Constant reference between messages -> e_dot = 0 - q_dot. Using the measured
-    // velocity avoids differentiating the position and avoids a derivative kick on steps.
-    const double error_dot = -velocities_[i];
+    // e_dot = q_dot_ref - q_dot. Both velocities are given (reference) or measured, so
+    // nothing is differentiated numerically and a position step causes no derivative kick.
+    // Without a velocity reference (steps) this is -q_dot.
+    const double error_dot = reference_velocity_[i] - velocities_[i];
     const double tau = pids_[i].update(error, error_dot, dt, gravity_torques_[i]);
 
     // The physical actuator decides what torque actually reaches the joint.

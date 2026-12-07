@@ -1,0 +1,26 @@
+# Experiment definitions for arm_analysis/experiment_runner.
+# Joint order: [shoulder_pitch_joint, elbow_joint], angles in rad, times in s.
+#
+# Segment types
+#   hold:        keep the current target for `duration`
+#   move:        minimum-jerk trajectory to `target` in `duration`
+#                (smooth: zero velocity and acceleration at both ends)
+#   payload_on:  apply a downward force m*g at the hand (no duration, instantaneous)
+#   payload_off: remove it
+
+reach_and_payload:
+  rate: 200.0           # Hz, reference publish rate
+  segments:
+    - {type: hold, duration: 3.0}                       # settle at the start pose
+    - {type: move, target: [1.2, 1.0], duration: 1.0}   # reach forward and up
+    - {type: hold, duration: 2.0}
+    - {type: move, target: [0.4, 1.6], duration: 0.8}  # bring the hand in
+    - {type: hold, duration: 2.0}
+    - {type: move, target: [1.0, 0.8], duration: 1.0}
+    - {type: hold, duration: 2.0}
+    - {type: payload_on, mass: 1.0}                     # kg, picked-up object
+    - {type: hold, duration: 4.0}
+    - {type: payload_off}
+    - {type: hold, duration: 3.0}
+    - {type: move, target: [0.0, 0.0], duration: 1.2}   # back down
+    - {type: hold, duration: 2.0}
