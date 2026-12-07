@@ -1,6 +1,9 @@
 # Build and test all packages on ROS 2 Jazzy (Ubuntu 24.04) on every push and pull request.
 #
-# setup-ros:     adds the ROS 2 apt repository and the build tools (colcon, rosdep, vcs).
+# Container:     Ubuntu 24.04 with ROS 2 Jazzy ros-base preinstalled (built by ros-tooling
+#                with setup-ros). Installing ros-jazzy-desktop on the bare runner instead took
+#                20 minutes; here rosdep only adds what the packages declare.
+# setup-ros:     makes sure the ROS 2 apt repository and build tools are set up.
 # action-ros-ci: clones this repo into a fresh workspace, installs every dependency from
 #                the package.xml files with rosdep, then runs `colcon build` and
 #                `colcon test` (unit tests, linters, and the launch_testing smoke test that
@@ -23,19 +26,23 @@ jobs:
   build-and-test:
     name: Jazzy build and test
     runs-on: ubuntu-24.04
+    container:
+      image: rostooling/setup-ros-docker:ubuntu-noble-ros-jazzy-ros-base-latest
     timeout-minutes: 60
+    permissions:
+      contents: read   # the token below may only read this repository
     env:
       # Same as on the development machine: DDS discovery stays on this host.
       ROS_AUTOMATIC_DISCOVERY_RANGE: LOCALHOST
     steps:
       - uses: ros-tooling/setup-ros@v0.7
-        with:
-          required-ros-distributions: jazzy
 
       - id: ros-ci
         uses: ros-tooling/action-ros-ci@v0.4
         with:
           target-ros2-distro: jazzy
+          # action-ros-ci clones the repo itself; needed while the repository is private.
+          import-token: ${{ secrets.GITHUB_TOKEN }}
           package-name: >-
             actuator_models
             arm_control
