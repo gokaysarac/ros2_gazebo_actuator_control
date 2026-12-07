@@ -27,6 +27,7 @@ setup(
             'experiment_runner = arm_analysis.experiment_runner:main',
             'analyze_experiments = arm_analysis.analyze:main',
             'analyze_pil = arm_analysis.pil:main',
+            'animate_run = arm_analysis.animate:main',
         ],
     },
 )

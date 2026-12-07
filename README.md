@@ -7,13 +7,67 @@ with ROS 2 Jazzy and ros2_control, with swappable actuator models (geared DC mot
 series-elastic actuator, antagonistic pneumatic artificial muscles) and a
 processor-in-the-loop setup on an OpenRB-150 microcontroller.
 
-> Work in progress.
-
 ## Overview
-<!-- TODO: GIF of the arm in Gazebo -->
+
+![Recorded run with pneumatic muscles](docs/media/overview.gif)
+
+*A recorded Gazebo run, replayed from the rosbag (`animate_run`): the arm driven by an
+antagonistic pair of pneumatic artificial muscles per joint reaches through three poses,
+then holds a 1 kg object. Dashed: reference. Right: joint angles and the elbow's muscle
+pressures (co-contraction at rest, the flexor takes over the load).*
+
+<img src="docs/media/gazebo_arm.png" width="420" align="right" alt="The arm in Gazebo">
+
+What the project shows:
+- **Actuator modelling.** The same joint controller drives four actuator models: ideal
+  torque source, geared DC motor, series-elastic actuator, and antagonistic McKibben
+  muscles, each with its own inner loop (current, spring torque, pressure).
+- **Simulation-based comparison.** One scripted experiment (minimum-jerk reaches + payload)
+  per actuator, recorded with rosbag2 and evaluated with metrics and plots.
+- **Control on a microcontroller.** The same C++ control law runs on an OpenRB-150
+  (Cortex-M0+) in the loop with Gazebo; tracking matches the PC, timing is measured.
+- **Engineering hygiene.** Unit tests, a simulation smoke test, linters, CI on every push.
+
+<br clear="right"/>
 
 ## Architecture
-<!-- TODO: diagram: reference -> PID controller -> actuator model -> Gazebo joint -->
+
+```mermaid
+flowchart LR
+  ref["Reference q, q̇<br/>experiment_runner<br/>(min-jerk trajectories)"] --> law
+
+  subgraph C["ArmPidController: ros2_control plugin, 1 kHz"]
+    direction TB
+    law["ArmControlLaw<br/>PID + gravity feedforward<br/>(plain C++, no ROS)"]
+    act["Actuator model<br/>ideal | DC gearmotor |<br/>series-elastic | pneumatic muscles"]
+    law -- "torque request" --> act
+  end
+
+  mcu["OpenRB-150 (Cortex-M0+)<br/>same ArmControlLaw"]
+  law <-. "control_location: mcu<br/>USB serial, CRC-16 frames" .-> mcu
+
+  subgraph G["Gazebo Harmonic"]
+    direction TB
+    phys["2-DOF arm (URDF)<br/>physics 1 kHz, gz_ros2_control"]
+    pay["1 kg payload<br/>ApplyLinkWrench"]
+    pay --> phys
+  end
+
+  act -- "joint torque" --> phys
+  phys -- "q, q̇" --> law
+  C -- "controller and actuator state" --> bag[("rosbag2")]
+  bag --> ana["arm_analysis<br/>metrics, plots"]
+```
+
+- The **controller** is a ros2_control plugin (`ArmPidController`) running at 1 kHz inside
+  Gazebo's controller manager. It reads joint position and velocity and writes joint effort.
+- The **control law** (`ArmControlLaw`: PID per joint + model-based gravity feedforward) is
+  plain C++ without ROS. With `control_location:=mcu` the plugin sends the measurements to
+  the OpenRB-150 and applies the torque it returns; the board runs the same class.
+- The **actuator model** sits between the control law and the joint, so the controller's
+  request is turned into the torque the physical actuator would deliver.
+- The **experiment runner** publishes references and payload events; the bag is evaluated
+  offline by `arm_analysis`.
 
 ## Packages
 
@@ -21,25 +75,39 @@ processor-in-the-loop setup on an OpenRB-150 microcontroller.
 |---|---|
 | `arm_description` | URDF/xacro model, RViz config |
 | `arm_gazebo` | Gazebo worlds and simulation launch |
-| `actuator_models` | C++ actuator models (DC gearmotor, SEA, artificial muscle) |
-| `arm_control` | ros2_control PID controller plugin |
+| `actuator_models` | C++ actuator models (DC gearmotor, SEA, pneumatic muscles), no ROS dependency |
+| `arm_control` | ros2_control controller plugin, control law, PIL serial protocol and link, `virtual_mcu` |
 | `arm_bringup` | Top-level launch files and parameters |
-| `arm_analysis` | rosbag2 evaluation, metrics and plots |
+| `arm_analysis` | Experiment runner, rosbag2 evaluation, metrics, plots, animation |
 | `arm_firmware` | OpenRB-150 firmware for processor-in-the-loop (not a ROS package) |
 
-## Requirements
-- Ubuntu 24.04, ROS 2 Jazzy, Gazebo Harmonic
-- `sudo apt install ros-jazzy-ros2-control ros-jazzy-ros2-controllers ros-jazzy-gz-ros2-control ros-jazzy-xacro ros-jazzy-joint-state-publisher-gui`,
-  or let rosdep install everything listed in the `package.xml` files (what CI does):
-  `rosdep install --from-paths src --ignore-src -y` (from `~/ros2_ws`)
+## Quick start
 
-## Build
+Requirements: Ubuntu 24.04 with [ROS 2 Jazzy](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)
+(`ros-jazzy-ros-base` or desktop) and rosdep (once: `sudo apt install python3-rosdep`,
+`sudo rosdep init`, `rosdep update`). Gazebo Harmonic, ros2_control and all other
+dependencies are installed by rosdep from the `package.xml` files, as in CI.
+
 ```bash
-cd ~/ros2_ws/src
+mkdir -p ~/ros2_ws/src && cd ~/ros2_ws/src
 git clone https://github.com/gokaysarac/ros2_gazebo_actuator_control.git
 cd ~/ros2_ws
+source /opt/ros/jazzy/setup.bash
+rosdep install --from-paths src --ignore-src -y
 colcon build --symlink-install
 source install/setup.bash
+```
+
+Watch the arm in Gazebo and send it a reference ([shoulder, elbow] in rad):
+```bash
+ros2 launch arm_gazebo sim.launch.py actuator_model:=pneumatic_muscle
+ros2 topic pub --once /arm_pid_controller/reference std_msgs/msg/Float64MultiArray "{data: [1.0, 0.8]}"
+```
+
+Reproduce the main result (all four actuators, headless, ≈ 2 min): records
+`~/ros2_ws/bags/`, rewrites the table and plots in `docs/results/` and the animation above.
+```bash
+./src/ros2_gazebo_actuator_control/scripts/run_experiments.sh
 ```
 
 ## Usage
@@ -218,10 +286,45 @@ timing analysis and limitations:
 [docs/notes/phase6_processor_in_the_loop.md](docs/notes/phase6_processor_in_the_loop.md).
 
 ## Design decisions
-<!-- TODO -->
+
+| Decision | Why | Alternative considered |
+|---|---|---|
+| Effort (torque) interface, own controller plugin | The actuator models need the controller's torque request and the joint state in the same 1 kHz cycle; a plugin gets both without topic latency. | `effort_controllers` + a separate node: extra latency, no place for the actuator model. |
+| Control law and actuator models in plain C++ (no ROS) | Unit-testable without ROS, and the identical code compiles for the microcontroller. | Logic inside the plugin: not portable. |
+| Gravity feedforward + PID per joint | With gravity cancelled each joint is close to a pure inertia, so the gains follow from pole placement (ωn = 12 rad/s, ζ = 0.9). | Computed-torque control: better coupling compensation, needs the full model (next step). |
+| Actuator model between controller and joint, each with its own inner loop | Compares actuators with an identical outer loop, like swapping hardware under the same controller. | Gazebo system plugin per actuator: ties the models to Gazebo. |
+| Payload as a force on the hand (ApplyLinkWrench) | Repeatable, switchable from the experiment script, no contact modelling. | Attaching a body: adds inertia but needs a joint or contacts. |
+| Experiments recorded with rosbag2 in sim time, evaluated offline | Results do not depend on PC speed; plots can be regenerated without rerunning. | Live plotting: not reproducible. |
+| Serial link inside the controller for processor-in-the-loop, binary frames with CRC-16 | PC and MCU runs use the same experiments and analysis (like-for-like); fixed-size frames are cheap to parse on a 32 KB RAM device. | Separate bridge node (adds topic latency, bypasses the actuator models); micro-ROS (too heavy for the SAMD21). |
+| `virtual_mcu` (firmware logic on a pseudo-terminal) | The PIL path is testable without hardware, also in CI. | Testing only with the board. |
+
+Details per phase in [docs/notes/](docs/notes/).
 
 ## Limitations and next steps
-<!-- TODO -->
+
+Limitations:
+- **Model fidelity.** Actuator parameters are plausible for a human-scale arm, not from one
+  datasheet. Not modelled: DC motor rotor inertia, muscle hysteresis and valve flow limits,
+  backlash, sensor noise and encoder quantisation.
+- **Controller.** No inertia (acceleration) feedforward and a small integral gain, so the
+  payload is rejected slowly (time constant ≈ kp/ki ≈ 4 s) and moves lag the reference.
+  The shoulder gains are tuned for the extended arm; coupling between the joints is not
+  compensated.
+- **Payload.** Applies the object's weight, not its inertia.
+- **Processor-in-the-loop is not hard real-time.** USB and Linux add jitter (max torque age
+  5 ms, far below the 57 ms delay margin, but not guaranteed). Only the control law runs
+  on the board; the actuator models run on the PC. The delay margin is a linear
+  single-joint estimate and was not validated by increasing the delay to instability.
+- **2-DOF in a plane.** Shoulder pitch and elbow only.
+
+Next steps:
+- Computed-torque / inertia feedforward and a higher integral gain with the velocity
+  reference; a disturbance observer for unknown payloads.
+- Validate the delay margin with `virtual_mcu --delay-us`; a float version of the law for
+  a faster MCU loop.
+- A real actuator on the OpenRB-150 (Dynamixel servo on its TTL bus) to identify friction
+  and compare one model with hardware.
+- Firmware compile job in CI; a smoke test per actuator model.
 
 ## License
 Apache-2.0

@@ -62,3 +62,9 @@ for model in ideal dc_gearmotor series_elastic pneumatic_muscle; do
   [ -d "${BAG_DIR}/${EXPERIMENT}_${model}" ] && bags+=("${BAG_DIR}/${EXPERIMENT}_${model}")
 done
 ros2 run arm_analysis analyze_experiments "${bags[@]}" --out "${REPO_DIR}/docs/results"
+
+# README overview animation: the pneumatic-muscle run (side view + joint angles + pressures).
+if [ -d "${BAG_DIR}/${EXPERIMENT}_pneumatic_muscle" ]; then
+  ros2 run arm_analysis animate_run "${BAG_DIR}/${EXPERIMENT}_pneumatic_muscle" \
+    --out "${REPO_DIR}/docs/media/overview.gif"
+fi
