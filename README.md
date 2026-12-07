@@ -1,5 +1,7 @@
 # ros2_gazebo_actuator_control
 
+[![CI](https://github.com/gokaysarac/ros2_gazebo_actuator_control/actions/workflows/ci.yml/badge.svg)](https://github.com/gokaysarac/ros2_gazebo_actuator_control/actions/workflows/ci.yml)
+
 A 2-DOF humanoid arm (shoulder pitch + elbow) simulated in Gazebo Harmonic and controlled
 with ROS 2 Jazzy and ros2_control, with swappable actuator models (geared DC motor,
 series-elastic actuator, antagonistic pneumatic artificial muscles) and a
@@ -27,7 +29,9 @@ processor-in-the-loop setup on an OpenRB-150 microcontroller.
 
 ## Requirements
 - Ubuntu 24.04, ROS 2 Jazzy, Gazebo Harmonic
-- `sudo apt install ros-jazzy-ros2-control ros-jazzy-ros2-controllers ros-jazzy-gz-ros2-control ros-jazzy-xacro ros-jazzy-joint-state-publisher-gui`
+- `sudo apt install ros-jazzy-ros2-control ros-jazzy-ros2-controllers ros-jazzy-gz-ros2-control ros-jazzy-xacro ros-jazzy-joint-state-publisher-gui`,
+  or let rosdep install everything listed in the `package.xml` files (what CI does):
+  `rosdep install --from-paths src --ignore-src -y` (from `~/ros2_ws`)
 
 ## Build
 ```bash
@@ -78,9 +82,10 @@ or a single run, recorded to `bags/reach_and_payload_<model>`:
 ros2 launch arm_bringup experiment.launch.py actuator_model:=series_elastic
 ros2 run arm_analysis analyze_experiments bags/reach_and_payload_series_elastic --out /tmp/results
 ```
-Known issue: when the launch ends by itself, the Gazebo server started by the `gz sim` wrapper
-can keep running in the background (the script stops it). Check with `pgrep -fa arm_empty.sdf`
-before the next run and stop it with `pkill -INT -f arm_empty.sdf`.
+Headless runs (`headless:=true`, used by the experiments and tests) run Gazebo inside the
+`ros_gz_sim` `gzserver` node, which stops together with the launch. With the GUI, the `gz sim`
+wrapper can leave its server running after the launch has stopped; check with
+`pgrep -fa arm_empty.sdf` and stop it with `pkill -INT -f arm_empty.sdf`.
 
 Run the control law on the **OpenRB-150 microcontroller** instead of the PC
 (processor-in-the-loop; firmware setup and upload in [arm_firmware/](arm_firmware/README.md)):
@@ -96,6 +101,28 @@ ros2 topic pub -r 10 /effort_controller/commands std_msgs/msg/Float64MultiArray 
 ```
 With 5 N·m on the shoulder the arm settles near 0.51 rad, where gravity torque balances
 the command (10.3 N·m · sin q = 5 N·m).
+
+## Tests
+
+```bash
+colcon test && colcon test-result --verbose
+```
+- **Unit tests (gtest, 59 cases)**: PID (terms, integral clamp, anti-windup, saturation,
+  invalid input, closed loop on a pendulum), gravity model (hand calculation, gradient of
+  the potential energy), actuator models (steady state, limits, lags), control law, PIL
+  protocol (CRC check value, byte order, parser finds frames in garbage and rejects corrupted
+  ones), MCU-side device logic, PIL link against the virtual MCU, controller plugin loading.
+- **Python tests (pytest)**: trajectories, metrics, stability margins.
+- **Smoke test (`launch_testing`, `arm_bringup/test/test_sim_smoke.py`)**: starts headless
+  Gazebo with the controllers, once with the PID on the PC and once on the virtual MCU
+  (firmware logic on a pseudo-terminal). Checks that both controllers activate, that a step
+  reference settles within 3 s simulation time to ±0.02 rad and holds, that the serial link
+  reports no CRC errors, and that every process exits cleanly. About 25 s.
+- **Linters**: `ament_lint_common` (cpplint, uncrustify, cppcheck, flake8, pep257,
+  xmllint, lint_cmake, copyright).
+
+[GitHub Actions](.github/workflows/ci.yml) runs all of them on Ubuntu 24.04 / Jazzy on every
+push, with the dependencies installed by rosdep from the `package.xml` files.
 
 ## Controller
 Per joint: `τ = sat(kp·e + I + kd·ė + τ_gravity)` with anti-windup (conditional integration),

@@ -2,10 +2,9 @@
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import (Command, LaunchConfiguration, PathJoinSubstitution,
-                                  PythonExpression)
+from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
@@ -39,16 +38,23 @@ def generate_launch_description():
         value_type=str,
     )
 
-    # -r: start running immediately; -s: server only (no GUI) when headless.
-    gz_args = PythonExpression([
-        "'-r -v 2 ' + ('-s --headless-rendering ' if '", headless, "' == 'true' else '') + '",
-        world_file, "'",
-    ])
-
-    gazebo = IncludeLaunchDescription(
+    # With GUI: `gz sim -r` (Ruby wrapper starting server + GUI; -r = run immediately).
+    gazebo_gui = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution([FindPackageShare('ros_gz_sim'), 'launch', 'gz_sim.launch.py'])),
-        launch_arguments={'gz_args': gz_args, 'on_exit_shutdown': 'true'}.items(),
+        launch_arguments={'gz_args': ['-r -v 2 ', world_file],
+                          'on_exit_shutdown': 'true'}.items(),
+        condition=UnlessCondition(headless),
+    )
+    # Headless: the server runs inside the `gzserver` ROS node (started unpaused). Unlike the
+    # Ruby wrapper it is the launched process itself, so stopping the launch really stops
+    # Gazebo and no orphaned server keeps publishing /clock (matters for tests and scripts).
+    gazebo_headless = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution([FindPackageShare('ros_gz_sim'), 'launch',
+                                  'gz_server.launch.py'])),
+        launch_arguments={'world_sdf_file': world_file, 'verbosity_level': '2'}.items(),
+        condition=IfCondition(headless),
     )
 
     robot_state_publisher = Node(
@@ -122,7 +128,8 @@ def generate_launch_description():
                               description='Initial shoulder angle [rad]'),
         DeclareLaunchArgument('initial_elbow', default_value='0.0',
                               description='Initial elbow angle [rad]'),
-        gazebo,
+        gazebo_gui,
+        gazebo_headless,
         robot_state_publisher,
         clock_bridge,
         spawn,

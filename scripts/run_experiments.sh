@@ -22,12 +22,13 @@ source "${WS_DIR}/install/setup.bash"
 set -u
 mkdir -p "${BAG_DIR}"
 
-# `gz sim` is a Ruby wrapper around the Gazebo server process. When launch stops it, the
-# wrapper exits but the server it started keeps running (orphaned). A leftover server keeps
-# publishing /clock and controller topics, so the next bag would mix data from two
-# simulations. Hence: refuse to start next to a running arm simulation, and clean up after
-# each run.
-SIM_PATTERN="[a]rm_gazebo/worlds/arm_empty.sdf"
+# A second simulation next to the recorded one publishes /clock and controller topics too,
+# so the bag would mix data from two simulations. Headless runs use the gzserver node, which
+# stops with the launch; the GUI's `gz sim` Ruby wrapper can leave its server orphaned.
+# Hence: refuse to start next to a running simulation, and clean up after each run anyway.
+# Matches the GUI simulation (`gz sim ... arm_empty.sdf` and its child `gz sim server`) and
+# the headless one (the ros_gz_sim gzserver node, world file only as a ROS parameter).
+SIM_PATTERN="[a]rm_gazebo/worlds/arm_empty.sdf|[r]os_gz_sim/gzserver|[g]z sim server"
 
 sim_running() { pgrep -f "${SIM_PATTERN}" > /dev/null; }
 
@@ -42,7 +43,7 @@ stop_leftover_sim() {
 }
 
 if sim_running; then
-  echo "An arm simulation (arm_empty.sdf) is already running. Stop it first:" >&2
+  echo "A Gazebo simulation is already running. Stop it first:" >&2
   pgrep -fa "${SIM_PATTERN}" >&2
   exit 1
 fi

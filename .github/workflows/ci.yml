@@ -1,0 +1,55 @@
+# Build and test all packages on ROS 2 Jazzy (Ubuntu 24.04) on every push and pull request.
+#
+# setup-ros:     adds the ROS 2 apt repository and the build tools (colcon, rosdep, vcs).
+# action-ros-ci: clones this repo into a fresh workspace, installs every dependency from
+#                the package.xml files with rosdep, then runs `colcon build` and
+#                `colcon test` (unit tests, linters, and the launch_testing smoke test that
+#                starts headless Gazebo with the PID on the PC and on the virtual MCU).
+# The OpenRB-150 firmware (arm_firmware, COLCON_IGNORE) is not built here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch cancels the run that is still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Jazzy build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Same as on the development machine: DDS discovery stays on this host.
+      ROS_AUTOMATIC_DISCOVERY_RANGE: LOCALHOST
+    steps:
+      - uses: ros-tooling/setup-ros@v0.7
+        with:
+          required-ros-distributions: jazzy
+
+      - id: ros-ci
+        uses: ros-tooling/action-ros-ci@v0.4
+        with:
+          target-ros2-distro: jazzy
+          package-name: >-
+            actuator_models
+            arm_control
+            arm_description
+            arm_gazebo
+            arm_bringup
+            arm_analysis
+
+      # Build/test logs and test results (JUnit XML) for debugging a failed run.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: colcon-logs
+          path: |
+            ${{ steps.ros-ci.outputs.ros-workspace-directory-name }}/log
+            ${{ steps.ros-ci.outputs.ros-workspace-directory-name }}/build/*/test_results
+          if-no-files-found: ignore

@@ -26,7 +26,9 @@ set -u
 mkdir -p "${BAG_DIR}/pil"
 
 # Same guard as run_experiments.sh: a leftover Gazebo server would corrupt the recording.
-SIM_PATTERN="[a]rm_gazebo/worlds/arm_empty.sdf"
+# Matches the GUI simulation (`gz sim ... arm_empty.sdf` and its child `gz sim server`) and
+# the headless one (the ros_gz_sim gzserver node, world file only as a ROS parameter).
+SIM_PATTERN="[a]rm_gazebo/worlds/arm_empty.sdf|[r]os_gz_sim/gzserver|[g]z sim server"
 sim_running() { pgrep -f "${SIM_PATTERN}" > /dev/null; }
 stop_leftover_sim() {
   pkill -INT -f "${SIM_PATTERN}" || true
@@ -37,7 +39,7 @@ stop_leftover_sim() {
   pkill -KILL -f "${SIM_PATTERN}" || true
 }
 if sim_running; then
-  echo "An arm simulation (arm_empty.sdf) is already running. Stop it first." >&2
+  echo "A Gazebo simulation is already running. Stop it first." >&2
   exit 1
 fi
 
