@@ -197,8 +197,7 @@ Per joint: `τ = sat(kp·e + I + kd·ė + τ_gravity)` with anti-windup (conditi
 `ė = q̇_ref − q̇` from the measured velocity (no differentiated noise), and model-based
 gravity feedforward. The control law (`ArmControlLaw`: PID + gravity model) is plain C++
 without ROS; it runs inside the ros2_control loop or on the OpenRB-150
-(`control_location:=pc|mcu`). Details and step-response results:
-[docs/notes/phase3_pid_controller.md](docs/notes/phase3_pid_controller.md).
+(`control_location:=pc|mcu`).
 
 ## Actuator models
 The controller's torque request passes through a model of the physical actuator before it
@@ -212,8 +211,7 @@ reaches the joint (`actuator_models`, plain C++):
 | `pneumatic_muscle` | antagonistic McKibben muscles (Chou–Hannaford force model), pulley geometry | inverse static model, co-contraction (stiffness), valve lag |
 
 Per-joint actuator signals (current, spring deflection, muscle pressures) are published on
-`/arm_pid_controller/actuator_state`. Equations, tuning and results:
-[docs/notes/phase4_actuator_models.md](docs/notes/phase4_actuator_models.md).
+`/arm_pid_controller/actuator_state`.
 
 ## Results
 One experiment, the same controller and gains, four actuators. The arm reaches through three
@@ -251,8 +249,6 @@ What the data shows:
 ![Payload](docs/results/compare_payload.png)
 
 Per-run plots (angle, error, requested vs. delivered torque): `docs/results/run_<actuator>.png`.
-Method, metric definitions and a discussion of the results:
-[docs/notes/phase5_experiments.md](docs/notes/phase5_experiments.md).
 
 ### Control law on the microcontroller (processor-in-the-loop)
 The same experiment with the PID + gravity feedforward running on an **OpenRB-150**
@@ -281,9 +277,7 @@ measurements and torques.
 
 ![Timing](docs/results/pil/pil_timing.png)
 
-Full table: [docs/results/pil/pil_results.md](docs/results/pil/pil_results.md); design,
-timing analysis and limitations:
-[docs/notes/phase6_processor_in_the_loop.md](docs/notes/phase6_processor_in_the_loop.md).
+Full table: [docs/results/pil/pil_results.md](docs/results/pil/pil_results.md).
 
 ## Design decisions
 
@@ -297,8 +291,6 @@ timing analysis and limitations:
 | Experiments recorded with rosbag2 in sim time, evaluated offline | Results do not depend on PC speed; plots can be regenerated without rerunning. | Live plotting: not reproducible. |
 | Serial link inside the controller for processor-in-the-loop, binary frames with CRC-16 | PC and MCU runs use the same experiments and analysis (like-for-like); fixed-size frames are cheap to parse on a 32 KB RAM device. | Separate bridge node (adds topic latency, bypasses the actuator models); micro-ROS (too heavy for the SAMD21). |
 | `virtual_mcu` (firmware logic on a pseudo-terminal) | The PIL path is testable without hardware, also in CI. | Testing only with the board. |
-
-Details per phase in [docs/notes/](docs/notes/).
 
 ## Limitations and next steps
 

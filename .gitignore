@@ -21,3 +21,7 @@ bags/
 # Arduino build output
 arm_firmware/**/build/
 arm_firmware/arm_pil/src/core/
+
+# Local working files (not published)
+CLAUDE.md
+docs/notes/
